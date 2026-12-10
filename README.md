@@ -1,0 +1,105 @@
+# MintSIP
+
+A simple, native softphone for the Mac. Connect your VoIP phone account and make and receive calls
+from a familiar keypad, with your contacts on speed-dial keys beside it.
+
+Written in Swift and SwiftUI on top of the [PJSIP](https://www.pjsip.org) SIP engine. Free and open source
+under the GNU GPL v3.
+
+- **Requires:** macOS 26 Tahoe or later, Apple silicon
+- **Privacy:** no account with us, no analytics, no telemetry. MintSIP only talks to your phone provider.
+- **Distribution:** a drag-to-Applications installer from [Releases](https://github.com/chaya-nz/MintSIP/releases/latest). Not sandboxed, not on the Mac App Store.
+
+## Features
+
+- **Easy setup.** Paste the welcome email or settings page your provider gave you and MintSIP fills in the
+  account for you, then tells you in plain English if something isn't right.
+- **Keypad and recents.** Dial numbers or SIP addresses, redial, and see missed, incoming and outgoing calls.
+- **Contacts as speed-dial keys,** with presence lights, favourites and CSV import/export.
+- **Call controls.** Hold, mute, transfer (blind or attended), merge calls into a conference, and record calls to WAV.
+- **Desk-phone keys.** Do Not Disturb, Away, Auto Answer and Call Forwarding, each with a status light.
+- **Line quality warning** when packet loss or jitter makes a call sound bad.
+- **Phone links.** `sip:`, `tel:` and `callto:` links open in MintSIP and dial.
+- **Troubleshooting tools.** An optional SIP log and one-click packet capture to a `.pcap` file for Wireshark.
+- **Menu bar extra** for status and Do Not Disturb.
+
+MintSIP deliberately does voice calls only. There is no chat or messaging, so it doesn't compete with the
+messaging apps you already use.
+
+## Install
+
+1. Download `MintSIP-x.y.z.dmg` from the [latest release](https://github.com/chaya-nz/MintSIP/releases/latest).
+2. Open it and drag MintSIP to Applications.
+3. MintSIP isn't signed with an Apple Developer ID yet, so the first time you open it macOS will refuse.
+   Go to **System Settings › Privacy & Security** and click **Open Anyway**.
+4. Allow microphone access when asked.
+
+## Setting up your account
+
+On first launch MintSIP walks you through it:
+
+1. Find the SIP details from your provider (usually a welcome email, or a "SIP settings" page in their portal).
+2. Copy and paste them into the box. MintSIP recognises the usual labels (username, user ID, extension,
+   password, secret, server, registrar, domain, proxy, and `sip:user@host` addresses).
+3. Check the boxes and press **Connect**.
+
+If it can't connect, MintSIP explains why (wrong password, unknown username, server unreachable) and can
+retry over TCP or TLS for networks that block the standard method. Every SIP option is still available under
+**MintSIP › All Account Settings…** for people who need them.
+
+## Your data
+
+| What | Where |
+|---|---|
+| Settings, contacts, call history | `~/Library/Application Support/MintSIP/` (JSON) |
+| SIP password | macOS Keychain |
+| Call recordings | `~/Music/MintSIP/` (changeable in Settings) |
+| Packet captures | `~/Library/Application Support/MintSIP/Captures/` |
+
+## Build from source
+
+Requires Xcode 26 or later (Swift 6.2) and [Homebrew](https://brew.sh).
+
+```bash
+brew install pjproject      # also installs OpenSSL
+swift test                  # parser and dial-plan tests
+swift run MintSIP           # debug run
+./build-app.sh              # dist/MintSIP.app and dist/MintSIP-1.0.0.dmg
+```
+
+PJSIP and OpenSSL are linked statically, so the built app runs on Macs without Homebrew.
+
+`build-app.sh` signs ad hoc. To sign and notarize with your own Developer ID:
+
+```bash
+SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" ./build-app.sh
+xcrun notarytool submit dist/MintSIP-1.0.0.dmg --keychain-profile <profile> --wait
+xcrun stapler staple dist/MintSIP-1.0.0.dmg
+```
+
+The sounds and icon are generated, not drawn: `swift tools/make-sounds.swift Resources` and
+`swift tools/make-icon.swift Resources/AppIcon.iconset && iconutil -c icns Resources/AppIcon.iconset`.
+
+## Project layout
+
+| Path | What it does |
+|---|---|
+| `Sources/CPJSIP/` | A small C layer over pjsua: accounts, calls, audio devices, recording, presence |
+| `Sources/MintSIP/AppModel.swift` | App state and SIP event handling |
+| `Sources/MintSIP/SetupWizard.swift`, `SetupParser.swift` | Guided setup and the paste parser |
+| `Sources/MintSIP/MainView.swift`, `TabViews.swift` | Main window: sidebar, calls, keypad, recents, contacts |
+| `Sources/MintSIP/SettingsViews.swift` | Settings window and full account editor |
+| `Sources/MintSIP/PacketCapture.swift` | tcpdump-based SIP/RTP capture |
+| `Tests/MintSIPTests/` | Unit tests |
+| `tools/` | Icon and sound generators |
+
+## License
+
+MintSIP is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version. It's GPL because the PJSIP engine it's built on is GPL; see
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+## Inspired by
+
+[MicroSIP](https://www.microsip.org), the lightweight softphone for Windows, rebuilt independently for the Mac.
