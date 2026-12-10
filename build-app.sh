@@ -1,14 +1,17 @@
 #!/bin/bash
 # Builds dist/MintSIP.app and a drag-to-Applications installer, dist/MintSIP-<version>.dmg.
 #
-# Signing is ad hoc by default. To sign with your own certificate:
-#   SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" ./build-app.sh
+# Signing is ad hoc by default. To sign with a Developer ID and have Apple notarize it, so the app
+# opens without a Gatekeeper warning on other Macs:
+#   SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" NOTARY_PROFILE=<profile> ./build-app.sh
+# where <profile> was saved once with `xcrun notarytool store-credentials`.
 # (A stable identity also stops macOS asking for microphone and Keychain access after every rebuild.)
 set -euo pipefail
 NAME="MintSIP"
 BUNDLE_ID="nz.co.chaya.mintsip"
 VERSION="1.0.0"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 
 cd "$(dirname "$0")"
 swift build -c release
@@ -42,12 +45,28 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 xattr -cr "$APP"
-codesign --force --sign "$SIGN_IDENTITY" "$APP"
+if [ "$SIGN_IDENTITY" = "-" ]; then
+  codesign --force --sign - "$APP"
+else
+  # Hardened runtime and a secure timestamp are required for notarization.
+  codesign --force --options runtime --timestamp --entitlements Resources/MintSIP.entitlements \
+    --sign "$SIGN_IDENTITY" "$APP"
+fi
+codesign --verify --strict "$APP"
 
 # Installer: the app next to an Applications shortcut.
 STAGE="$(mktemp -d)"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -quiet -volname "$NAME" -srcfolder "$STAGE" -ov -format UDZO "dist/$NAME-$VERSION.dmg"
+DMG="dist/$NAME-$VERSION.dmg"
+hdiutil create -quiet -volname "$NAME" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
 rm -rf "$STAGE"
+if [ "$SIGN_IDENTITY" != "-" ]; then
+  codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
+fi
+if [ -n "$NOTARY_PROFILE" ]; then
+  xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$DMG"
+  spctl --assess --type open --context context:primary-signature -v "$DMG"
+fi
 echo "Built $APP and dist/$NAME-$VERSION.dmg"

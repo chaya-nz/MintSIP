@@ -74,10 +74,12 @@ PJSIP and OpenSSL are linked statically, so the built app runs on Macs without H
 `build-app.sh` signs ad hoc. To sign and notarize with your own Developer ID:
 
 ```bash
-SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" ./build-app.sh
-xcrun notarytool submit dist/MintSIP-1.0.0.dmg --keychain-profile <profile> --wait
-xcrun stapler staple dist/MintSIP-1.0.0.dmg
+xcrun notarytool store-credentials <profile> --apple-id <you@example.com> --team-id <TEAMID>   # once
+SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" NOTARY_PROFILE=<profile> ./build-app.sh
 ```
+
+That signs with the hardened runtime (see `Resources/MintSIP.entitlements`), submits the DMG to Apple, and staples
+the result, so the app opens on other Macs without a warning.
 
 The sounds and icon are generated, not drawn: `swift tools/make-sounds.swift Resources` and
 `swift tools/make-icon.swift Resources/AppIcon.iconset && iconutil -c icns Resources/AppIcon.iconset`.
