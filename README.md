@@ -32,9 +32,34 @@ messaging apps you already use.
 
 1. Download `MintSIP-x.y.z.dmg` from the [latest release](https://github.com/chaya-nz/MintSIP/releases/latest).
 2. Open it and drag MintSIP to Applications.
-3. MintSIP isn't signed with an Apple Developer ID yet, so the first time you open it macOS will refuse.
-   Go to **System Settings › Privacy & Security** and click **Open Anyway**.
+3. Open MintSIP. The first time, macOS will stop it (see below).
 4. Allow microphone access when asked.
+
+### "MintSIP Not Opened": the macOS security warning
+
+The first time you open MintSIP, macOS shows a message like this:
+
+> **"MintSIP" Not Opened**
+> Apple could not verify "MintSIP" is free of malware that may harm your Mac or compromise your privacy.
+
+**This is expected.** macOS shows it for any app downloaded from the internet that hasn't been signed with
+an Apple Developer ID and checked by Apple. MintSIP hasn't been through that yet, so macOS can't vouch for
+it. That doesn't mean anything is wrong with the app, and all its source code is here for anyone to check.
+
+To open it:
+
+1. Click **Done**. Don't click **Move to Bin**.
+2. Open **System Settings › Privacy & Security** and scroll down to the **Security** section.
+3. Next to *"MintSIP" was blocked to protect your Mac*, click **Open Anyway**, and enter your Mac password
+   if asked.
+4. Open MintSIP again and click **Open Anyway** in the box that appears.
+
+You only need to do this once. The **Open Anyway** button only shows for about an hour after macOS blocks
+the app, so if it isn't there, open MintSIP again and then check.
+
+You'll also be asked to let MintSIP use the **microphone**, which it needs for calls, and the first time
+you save an account, macOS may ask to let MintSIP use your **Keychain**, where your SIP password is stored.
+Click **Allow** (or **Always Allow**) for both.
 
 ## Setting up your account
 
