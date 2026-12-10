@@ -42,13 +42,13 @@ The first time you open MintSIP, macOS shows a message like this:
 > **"MintSIP" Not Opened**
 > Apple could not verify "MintSIP" is free of malware that may harm your Mac or compromise your privacy.
 
-**This is expected.** macOS shows it for any app downloaded from the internet that hasn't been signed with
-an Apple Developer ID and checked by Apple. MintSIP hasn't been through that yet, so macOS can't vouch for
-it. That doesn't mean anything is wrong with the app, and all its source code is here for anyone to check.
+The MintSIP 1.0.0 download isn't notarized by Apple. Only choose **Open Anyway** if you downloaded it
+from the [official MintSIP GitHub release](https://github.com/chaya-nz/MintSIP/releases/tag/v1.0.0)
+and you trust the source. If you're unsure where it came from, don't open it.
 
-To open it:
+If you decide to continue:
 
-1. Click **Done**. Don't click **Move to Bin**.
+1. Click **Done**.
 2. Open **System Settings › Privacy & Security** and scroll down to the **Security** section.
 3. Next to *"MintSIP" was blocked to protect your Mac*, click **Open Anyway**, and enter your Mac password
    if asked.
