@@ -5,7 +5,8 @@ import Security
 enum Store {
     static let dir: URL = {
         let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent(Bundle.main.object(forInfoDictionaryKey: "MSDataFolder") as? String ?? "MintSIP",
+            .appendingPathComponent(Demo.active ? "MintSIP Demo"
+                                    : Bundle.main.object(forInfoDictionaryKey: "MSDataFolder") as? String ?? "MintSIP",
                                     isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
@@ -66,6 +67,13 @@ enum Keychain {
         add[kSecValueData as String] = Data(pw.utf8)
         SecItemAdd(add as CFDictionary, nil)
     }
+}
+
+/// Screenshot mode: `MINTSIP_DEMO=1` (or `=call` for a call in progress) uses sample data from
+/// ~/Library/Application Support/MintSIP Demo (see tools/make-demo.swift) and never connects to a server.
+enum Demo {
+    static let mode = ProcessInfo.processInfo.environment["MINTSIP_DEMO"] ?? ""
+    static var active: Bool { !mode.isEmpty }
 }
 
 /// The app's display name, from Info.plist.

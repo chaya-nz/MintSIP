@@ -6,6 +6,8 @@ from a familiar keypad, with your contacts on speed-dial keys beside it.
 Written in Swift and SwiftUI on top of the [PJSIP](https://www.pjsip.org) SIP engine. Free and open source
 under the GNU GPL v3.
 
+![MintSIP with the keypad and contacts](docs/screenshot.jpg)
+
 - **Requires:** macOS 26 Tahoe or later, Apple silicon
 - **Privacy:** no account with us, no analytics, no telemetry. MintSIP only talks to your phone provider.
 - **Distribution:** a drag-to-Applications installer from [Releases](https://github.com/chaya-nz/MintSIP/releases/latest). Not sandboxed, not on the Mac App Store.
@@ -80,6 +82,17 @@ xcrun stapler staple dist/MintSIP-1.0.0.dmg
 The sounds and icon are generated, not drawn: `swift tools/make-sounds.swift Resources` and
 `swift tools/make-icon.swift Resources/AppIcon.iconset && iconutil -c icns Resources/AppIcon.iconset`.
 
+## Screenshots and demo mode
+
+Screenshots use made-up sample data, never a real account:
+
+```bash
+swift tools/make-demo.swift          # add "dark" for dark mode
+MINTSIP_DEMO=1 dist/MintSIP.app/Contents/MacOS/MintSIP      # or MINTSIP_DEMO=call for a call in progress
+```
+
+Demo mode reads `~/Library/Application Support/MintSIP Demo` and never connects to a server.
+
 ## Project layout
 
 | Path | What it does |
@@ -91,7 +104,7 @@ The sounds and icon are generated, not drawn: `swift tools/make-sounds.swift Res
 | `Sources/MintSIP/SettingsViews.swift` | Settings window and full account editor |
 | `Sources/MintSIP/PacketCapture.swift` | tcpdump-based SIP/RTP capture |
 | `Tests/MintSIPTests/` | Unit tests |
-| `tools/` | Icon and sound generators |
+| `tools/` | Icon, sound and demo-data generators |
 
 ## License
 

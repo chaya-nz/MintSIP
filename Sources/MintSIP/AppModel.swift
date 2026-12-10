@@ -57,6 +57,7 @@ final class AppModel: ObservableObject {
 
     func start() {
         guard !started else { return }
+        if Demo.active { startDemo(); return }
         let s = settings
         var cfg = msip_config()
         cfg.user_agent = keep(AppInfo.name.replacingOccurrences(of: " ", with: "") + "/1.0")
@@ -113,6 +114,7 @@ final class AppModel: ObservableObject {
 
     func stop() {
         guard started else { return }
+        if Demo.active { started = false; return }
         stopRinging()
         msip_hangup_all()
         msip_stop()
@@ -129,6 +131,18 @@ final class AppModel: ObservableObject {
     }
 
     func restart() { stop(); start() }
+
+    /// Looks connected, with some contacts online, without touching the network.
+    private func startDemo() {
+        started = true
+        registered = true
+        regStatus = "ONLINE"
+        for (i, c) in contacts.enumerated() where c.presence { buddyOnline[c.id] = i % 3 != 2 }
+        if Demo.mode == "call", let c = contacts.first {
+            calls = [ActiveCall(id: 0, remote: "sip:\(c.number)@example.com", number: c.number, name: c.name,
+                                incoming: false, state: .confirmed, connectedAt: Date().addingTimeInterval(-127))]
+        }
+    }
 
     // MARK: - Line quality
 
