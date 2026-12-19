@@ -13,6 +13,7 @@ static int g_ice;
 static pjsua_acc_id g_local_acc = PJSUA_INVALID_ID;
 static int g_muted[MAX_CALLS];
 static pjsua_recorder_id g_rec[MAX_CALLS];
+static volatile unsigned g_tls_verify_failed;  // last TLS verify_status that closed a connection
 
 // Swift calls in from arbitrary threads; pjlib requires each to be registered.
 static void reg_thread(void) {
@@ -45,7 +46,27 @@ static void on_reg_state2(pjsua_acc_id acc, pjsua_reg_info *info) {
     char reason[128] = "";
     if (info && info->cbparam) copy_str(reason, sizeof(reason), &info->cbparam->reason);
     int code = info && info->cbparam ? info->cbparam->code : 0;
+    // A rejected certificate shows up here as a generic transport failure; say what it really was.
+    if (code / 100 == 2) g_tls_verify_failed = 0;
+    else if (g_tls_verify_failed) {
+        const char *why[8]; unsigned n = PJ_ARRAY_SIZE(why);
+        pj_ssl_cert_get_verify_status_strings(g_tls_verify_failed, why, &n);
+        snprintf(reason, sizeof(reason), "%s", n ? why[0] : "Certificate not trusted");
+        code = MSIP_REG_CERT_ERROR;
+        g_tls_verify_failed = 0;
+    }
     if (g_cb.reg_state) g_cb.reg_state(acc, code, reason);
+}
+
+static void on_transport_state(pjsip_transport *tp, pjsip_transport_state state,
+                               const pjsip_transport_state_info *info) {
+    if (state != PJSIP_TP_STATE_DISCONNECTED || !info || !info->ext_info) return;
+    if (tp->key.type != PJSIP_TRANSPORT_TLS && tp->key.type != PJSIP_TRANSPORT_TLS6) return;
+    const pjsip_tls_state_info *tls = (const pjsip_tls_state_info *)info->ext_info;
+    // Only when the connection was dropped *because* of the certificate, not a later unrelated close.
+    if (info->status == PJSIP_TLS_ECERTVERIF && tls->ssl_sock_info
+        && tls->ssl_sock_info->verify_status != PJ_SSL_CERT_ESUCCESS)
+        g_tls_verify_failed = tls->ssl_sock_info->verify_status;
 }
 
 static void on_incoming_call(pjsua_acc_id acc, pjsua_call_id call, pjsip_rx_data *rdata) {
@@ -158,6 +179,7 @@ int msip_start(const msip_config *c, const msip_callbacks *cb) {
     ua.cb.on_buddy_state = &on_buddy_state;
     ua.cb.on_call_transfer_status = &on_transfer_status;
     ua.cb.on_acc_find_for_incoming = &on_acc_find_for_incoming;
+    ua.cb.on_transport_state = &on_transport_state;
 
     log.console_level = 1;
     if (c->log_path && *c->log_path) {
@@ -181,6 +203,10 @@ int msip_start(const msip_config *c, const msip_callbacks *cb) {
     pjsua_transport_create(PJSIP_TRANSPORT_UDP, &tc, &g_tp[MSIP_TP_UDP]);
     pjsua_transport_create(PJSIP_TRANSPORT_TCP, &tc, &g_tp[MSIP_TP_TCP]);
     pjsua_transport_config_default(&tc);  // TLS always on an ephemeral port
+    // Check the server's certificate chain and name. OpenSSL doesn't read the macOS trust store, so the
+    // app hands it the system roots as a PEM file.
+    tc.tls_setting.verify_server = PJ_TRUE;
+    if (c->tls_ca_file && *c->tls_ca_file) tc.tls_setting.ca_list_file = pj_str((char *)c->tls_ca_file);
     pjsua_transport_create(PJSIP_TRANSPORT_TLS, &tc, &g_tp[MSIP_TP_TLS]);
 
     if ((st = pjsua_start()) != PJ_SUCCESS) { pjsua_destroy(); return -3; }
@@ -231,7 +257,9 @@ int msip_account_add(const msip_account *a) {
     cfg.use_srtp = a->srtp == MSIP_SRTP_MANDATORY ? PJMEDIA_SRTP_MANDATORY
                  : a->srtp == MSIP_SRTP_OPTIONAL  ? PJMEDIA_SRTP_OPTIONAL
                  : PJMEDIA_SRTP_DISABLED;
-    cfg.srtp_secure_signaling = 0;
+    // SDES-SRTP carries its keys in the SDP, so only allow it over TLS signalling.
+    if (cfg.use_srtp != PJMEDIA_SRTP_DISABLED && a->transport != MSIP_TP_TLS) return -2;
+    cfg.srtp_secure_signaling = cfg.use_srtp != PJMEDIA_SRTP_DISABLED ? 1 : 0;
     cfg.rtp_cfg.port = g_rtp_port;
     cfg.ice_cfg_use = PJSUA_ICE_CONFIG_USE_CUSTOM;
     cfg.ice_cfg.enable_ice = g_ice;

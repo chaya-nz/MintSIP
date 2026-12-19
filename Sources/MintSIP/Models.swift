@@ -23,6 +23,11 @@ struct AccountSettings: Codable, Equatable {
     var isConfigured: Bool { !server.isEmpty && !username.isEmpty }
     /// Host used in SIP URIs: the domain if given, otherwise the server.
     var uriHost: String { domain.isEmpty ? server : domain }
+    /// Keychain account name for this account's password.
+    var keychainKey: String { username + "@" + server }
+    /// SRTP mode to give the engine, or nil when encryption is on without TLS: SDES-SRTP keys travel in the
+    /// signalling, so over UDP/TCP anyone on the network could read them.
+    var srtpForEngine: Int? { mediaEncryption == 0 || transport == 2 ? mediaEncryption : nil }
 }
 
 struct AppSettings: Codable, Equatable {
@@ -148,10 +153,10 @@ enum SIPURI {
         if t.hasPrefix("sip:") || t.hasPrefix("sips:") { return t }
         if t.contains("@") { return "sip:" + t }
         if isDirectIP("sip:" + t) || account.uriHost.isEmpty { return "sip:" + t }
-        let isNumber = t.allSatisfy { "0123456789+*#".contains($0) }
-        if isNumber {
-            t = t.filter { !" -().".contains($0) }
-            t = DialPlan.apply(account.dialPlan, to: t)
+        // Phone numbers are often pasted with spaces, dashes, dots or brackets: strip those first.
+        let digits = t.filter { !" -().".contains($0) }
+        if !digits.isEmpty, digits.allSatisfy({ "0123456789+*#".contains($0) }) {
+            t = DialPlan.apply(account.dialPlan, to: digits)
             if !account.dialingPrefix.isEmpty { t = account.dialingPrefix + t }
         }
         let tp = ["", ";transport=tcp", ";transport=tls"][account.transport]

@@ -13,9 +13,9 @@ struct AudioDevice: Identifiable, Hashable {
 final class AppModel: ObservableObject {
     static let shared = AppModel()
 
-    @Published var settings: AppSettings { didSet { Store.save("settings.json", settings) } }
-    @Published var contacts: [Contact] { didSet { Store.save("contacts.json", contacts) } }
-    @Published var history: [CallRecord] { didSet { Store.save("calls.json", history) } }
+    @Published var settings: AppSettings { didSet { persist("settings.json", settings, "settings") } }
+    @Published var contacts: [Contact] { didSet { persist("contacts.json", contacts, "contacts") } }
+    @Published var history: [CallRecord] { didSet { persist("calls.json", history, "call history") } }
     @Published var calls: [ActiveCall] = []
     @Published var regStatus = "OFFLINE"
     @Published var registered = false
@@ -48,9 +48,28 @@ final class AppModel: ObservableObject {
         history = Store.load("calls.json", default: [])
     }
 
-    var password: String {
-        get { Keychain.password(for: settings.account.username + "@" + settings.account.server) }
-        set { Keychain.setPassword(newValue, for: settings.account.username + "@" + settings.account.server) }
+    var password: String { Keychain.password(for: settings.account.keychainKey) }
+
+    private func persist<T: Encodable>(_ file: String, _ value: T, _ what: String) {
+        do { try Store.save(file, value) } catch { lastError = "Couldn't save your \(what): \(error.localizedDescription)" }
+    }
+
+    /// Saves the account and its password together. The password is stored under the new
+    /// username@server first; the old entry is only removed once that worked. Returns false (and
+    /// leaves everything as it was) if the Keychain refused.
+    @discardableResult
+    func saveAccount(_ a: AccountSettings, password pw: String) -> Bool {
+        let oldKey = settings.account.keychainKey
+        do {
+            try Keychain.setPassword(pw, for: a.keychainKey)
+            if oldKey != a.keychainKey { try? Keychain.delete(oldKey) }
+        } catch {
+            lastError = "Couldn't save your password: \(error.localizedDescription)"
+            return false
+        }
+        settings.account = a
+        restart()
+        return true
     }
 
     // MARK: - Engine lifecycle
@@ -68,6 +87,8 @@ final class AppModel: ObservableObject {
         cfg.ice = s.enableICE ? 1 : 0
         cfg.vad = s.vad ? 1 : 0
         cfg.ec_tail_ms = s.echoCancellation ? 200 : 0
+        do { try TLSRoots.write() } catch { lastError = "Couldn't load the Mac's trusted certificates, so secure (TLS) connections will fail: \(error.localizedDescription)" }
+        cfg.tls_ca_file = keep(TLSRoots.url.path)
 
         var cb = msip_callbacks()
         cb.reg_state = { acc, code, reason in
@@ -187,6 +208,13 @@ final class AppModel: ObservableObject {
             return
         }
         lastRegCode = nil
+        guard let srtp = a.srtpForEngine else {
+            accountID = -1
+            regStatus = "ENCRYPTION NEEDS TLS"
+            lastRegCode = -1
+            lastError = "Media encryption (SRTP) needs a secure TLS connection, or the encryption keys would be sent in the clear. In Account settings, set Transport to TLS or turn Media Encryption off."
+            return
+        }
         var acc = msip_account()
         acc.server = keep(a.server)
         acc.proxy = keep(a.proxy)
@@ -195,7 +223,7 @@ final class AppModel: ObservableObject {
         acc.password = keep(password)
         acc.display_name = keep(a.displayName)
         acc.transport = msip_transport(UInt32(a.transport))
-        acc.srtp = msip_srtp(UInt32(a.mediaEncryption))
+        acc.srtp = msip_srtp(UInt32(srtp))
         acc.publish_presence = a.publishPresence ? 1 : 0
         acc.register_refresh = Int32(a.registerRefresh)
         acc.keepalive = Int32(a.keepAlive)
@@ -358,6 +386,7 @@ final class AppModel: ObservableObject {
         switch code {
         case 200..<300: regStatus = online ? "ONLINE" : "AWAY"
         case 401, 403, 407: regStatus = "INCORRECT PASSWORD"
+        case Int(MSIP_REG_CERT_ERROR): regStatus = "CERTIFICATE ERROR: \(reason.uppercased())"
         case 0: regStatus = "OFFLINE"
         default: regStatus = "\(code) \(reason.uppercased())"
         }

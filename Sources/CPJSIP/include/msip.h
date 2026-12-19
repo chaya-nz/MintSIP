@@ -16,7 +16,11 @@ typedef struct {
     int ice;
     int vad;
     int ec_tail_ms;               // 0 = disable echo cancellation
+    const char *tls_ca_file;      // PEM bundle of trusted roots for TLS server checks
 } msip_config;
+
+// reg_state code when the TLS server's certificate failed verification (SIP's "Invalid Certificate").
+#define MSIP_REG_CERT_ERROR 495
 
 typedef struct {
     const char *server;           // registrar / domain host[:port]
@@ -26,7 +30,7 @@ typedef struct {
     const char *password;
     const char *display_name;
     msip_transport transport;
-    msip_srtp srtp;
+    msip_srtp srtp;                // anything but OFF needs transport TLS, else msip_account_add fails
     int publish_presence;
     int register_refresh;         // seconds
     int keepalive;                // seconds, 0 = off

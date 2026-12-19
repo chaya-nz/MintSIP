@@ -74,6 +74,16 @@ If it can't connect, MintSIP explains why (wrong password, unknown username, ser
 retry over TCP or TLS for networks that block the standard method. Every SIP option is still available under
 **MintSIP › All Account Settings…** for people who need them.
 
+## Security
+
+- **Secure (TLS) connections** check the server's certificate against the Mac's trusted root certificates,
+  and that it matches the server address. If it doesn't, MintSIP refuses to connect and says so, rather
+  than reporting a password problem.
+- **Media encryption (SRTP)** is only available with a TLS connection, because its keys travel in the
+  signalling. Over UDP or TCP they'd be readable by anyone on the network.
+- **Packet capture** records only SIP, MintSIP's call-audio ports and traffic to your provider's server,
+  and stops by itself if MintSIP quits or crashes.
+
 ## Your data
 
 | What | Where |

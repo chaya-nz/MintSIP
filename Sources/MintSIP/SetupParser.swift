@@ -94,13 +94,14 @@ enum SetupParser {
 /// Plain-English explanation of a registration result, for people who don't know SIP.
 enum SetupDiagnosis {
     case success
-    case wrongPassword, unknownUser, cantReach, serverNotFound, other(String)
+    case wrongPassword, unknownUser, cantReach, serverNotFound, certificate, other(String)
 
     init(code: Int?, status: String) {
         switch code {
         case .some(200..<300): self = .success
         case 401, 403, 407: self = .wrongPassword
         case 404: self = .unknownUser
+        case 495: self = .certificate  // MSIP_REG_CERT_ERROR
         case nil, 0, 408, 480, 504: self = .cantReach
         case -1, 502, 503: self = .serverNotFound
         default: self = .other(status.capitalized)
@@ -114,6 +115,7 @@ enum SetupDiagnosis {
         case .unknownUser: return "Your provider doesn't recognise that username"
         case .cantReach: return "MintSIP couldn't reach the server"
         case .serverNotFound: return "That server address didn't work"
+        case .certificate: return "MintSIP couldn't confirm it's really your provider"
         case .other: return "Your provider said no"
         }
     }
@@ -125,6 +127,7 @@ enum SetupDiagnosis {
         case .unknownUser: return "The username is often your phone number, an account number or an extension. Check what your provider sent you."
         case .cantReach: return "Check the server address and your internet connection. Some networks block the usual connection method, so it's worth trying another way."
         case .serverNotFound: return "Check the server address for typos. It usually looks like sip.yourprovider.com."
+        case .certificate: return "The secure connection's certificate didn't match the server address, or isn't trusted. Check the server address is exactly what your provider gave you. If it is, ask your provider which address to use for secure (TLS) connections."
         case .other(let s): return "The server replied “\(s)”. Check your details, or contact your provider and mention this message."
         }
     }

@@ -182,10 +182,9 @@ struct SetupWizard: View {
         a.username = a.username.trimmingCharacters(in: .whitespaces)
         a.server = SetupParser.cleanHost(a.server)
         if a.label.isEmpty { a.label = a.server }
-        m.settings.account = a
-        m.password = pw
+        if a.transport != 2 { a.mediaEncryption = 0 }  // SRTP is only allowed over TLS
+        guard m.saveAccount(a, password: pw) else { return }
         step = .connecting
-        m.restart()
         connectTask?.cancel()
         connectTask = Task { @MainActor in
             // Give the old registration a moment to clear, then wait for a definite answer (up to ~15 s).

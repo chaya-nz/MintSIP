@@ -48,7 +48,7 @@ let package = Package(
         ),
         .testTarget(
             name: "MintSIPTests",
-            dependencies: ["MintSIP"]
+            dependencies: ["MintSIP", "CPJSIP"]
         ),
     ]
 )

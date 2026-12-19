@@ -34,12 +34,30 @@ enum Store {
         return out
     }
 
-    static func save<T: Encodable>(_ name: String, _ value: T) {
+    /// Atomic, so a failed write leaves the previous file intact.
+    static func save<T: Encodable>(_ name: String, _ value: T, in folder: URL = dir) throws {
         let enc = JSONEncoder()
         enc.outputFormatting = .prettyPrinted
-        if let data = try? enc.encode(value) {
-            try? data.write(to: dir.appendingPathComponent(name), options: .atomic)
+        try enc.encode(value).write(to: folder.appendingPathComponent(name), options: .atomic)
+    }
+}
+
+/// The Mac's trusted root certificates as a PEM bundle, for PJSIP's OpenSSL, which can't read the system trust store.
+enum TLSRoots {
+    static let url = Store.dir.appendingPathComponent("tls-roots.pem")
+
+    // shortcut: system roots only, not CAs a user or company added to the Keychain; add SecTrustSettings certs if someone needs that.
+    static func write() throws {
+        var anchors: CFArray?
+        let st = SecTrustCopyAnchorCertificates(&anchors)
+        guard st == errSecSuccess, let certs = anchors as? [SecCertificate], !certs.isEmpty else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(st))
         }
+        let pem = certs.map { c -> String in
+            let b64 = (SecCertificateCopyData(c) as Data).base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
+            return "-----BEGIN CERTIFICATE-----\n\(b64)\n-----END CERTIFICATE-----\n"
+        }.joined()
+        try Data(pem.utf8).write(to: url, options: .atomic)
     }
 }
 
@@ -57,15 +75,30 @@ enum Keychain {
         return String(decoding: d, as: UTF8.self)
     }
 
-    static func setPassword(_ pw: String, for account: String) {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                kSecAttrService as String: service,
-                                kSecAttrAccount as String: account]
-        SecItemDelete(q as CFDictionary)
-        guard !pw.isEmpty else { return }
-        var add = q
-        add[kSecValueData as String] = Data(pw.utf8)
-        SecItemAdd(add as CFDictionary, nil)
+    /// Updates in place (or adds), so a failure never loses the stored password. Empty deletes it.
+    static func setPassword(_ pw: String, for account: String) throws {
+        guard !pw.isEmpty else { return try delete(account) }
+        let q = query(account)
+        let data = [kSecValueData as String: Data(pw.utf8)]
+        var st = SecItemUpdate(q as CFDictionary, data as CFDictionary)
+        if st == errSecItemNotFound { st = SecItemAdd(q.merging(data) { $1 } as CFDictionary, nil) }
+        guard st == errSecSuccess else { throw KeychainError(status: st) }
+    }
+
+    static func delete(_ account: String) throws {
+        let st = SecItemDelete(query(account) as CFDictionary)
+        guard st == errSecSuccess || st == errSecItemNotFound else { throw KeychainError(status: st) }
+    }
+
+    private static func query(_ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    }
+}
+
+struct KeychainError: LocalizedError {
+    let status: OSStatus
+    var errorDescription: String? {
+        "Keychain error: " + ((SecCopyErrorMessageString(status, nil) as String?) ?? "code \(status)")
     }
 }
 

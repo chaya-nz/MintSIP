@@ -42,6 +42,9 @@ struct AccountView: View {
                     Picker("Media Encryption", selection: $a.mediaEncryption) {
                         Text("Disabled").tag(0); Text("SRTP Optional").tag(1); Text("SRTP Mandatory").tag(2)
                     }
+                    .disabled(a.transport != 2)
+                    .help(a.transport == 2 ? "Encrypts call audio" : "Needs Transport set to TLS, so the encryption keys aren't sent in the clear")
+                    .onChange(of: a.transport) { _, t in if t != 2 { a.mediaEncryption = 0 } }
                     Stepper("Register Refresh: \(a.registerRefresh) s", value: $a.registerRefresh, in: 30...3600, step: 30)
                     Stepper("Keep-Alive: \(a.keepAlive == 0 ? "Off" : "\(a.keepAlive) s")", value: $a.keepAlive, in: 0...300, step: 5)
                     Toggle("Allow IP Rewrite (rport)", isOn: $a.rport)
@@ -54,10 +57,7 @@ struct AccountView: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    m.settings.account = a
-                    m.password = pw
-                    m.restart()
-                    dismiss()
+                    if m.saveAccount(a, password: pw) { dismiss() }
                 }
                 .keyboardShortcut(.defaultAction)
             }
