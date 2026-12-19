@@ -8,7 +8,7 @@ under the GNU GPL v3.
 
 ![MintSIP with the keypad and contacts](docs/screenshot.jpg)
 
-- **Requires:** macOS 26 Tahoe or later, Apple silicon
+- **Requires:** macOS 27 or later, Apple silicon
 - **Privacy:** no account with us, no analytics, no telemetry. MintSIP only talks to your phone provider.
 - **Distribution:** a drag-to-Applications installer from [Releases](https://github.com/chaya-nz/MintSIP/releases/latest). Not sandboxed, not on the Mac App Store.
 

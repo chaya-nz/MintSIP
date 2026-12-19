@@ -24,7 +24,7 @@ let pjLibs = ["pjsua", "pjsip-ua", "pjsip-simple", "pjsip", "pjmedia-codec", "pj
 
 let package = Package(
     name: "MintSIP",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS("27.0")],  // the Homebrew PJSIP/OpenSSL it links are built for macOS 27
     targets: [
         .target(
             name: "CPJSIP",
