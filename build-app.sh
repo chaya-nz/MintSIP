@@ -9,16 +9,22 @@
 set -euo pipefail
 NAME="MintSIP"
 BUNDLE_ID="nz.co.chaya.mintsip"
-VERSION="1.0.1"
+VERSION="1.0.2"
+BUILD="3"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 
 cd "$(dirname "$0")"
-swift build -c release
+# Keep build-machine paths (home folder, user name) out of the binary.
+swift build -c release -Xswiftc -file-prefix-map -Xswiftc "$PWD=." -Xcc "-ffile-prefix-map=$PWD=."
 APP="dist/$NAME.app"
 rm -rf dist
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp ".build/release/$NAME" "$APP/Contents/MacOS/$NAME"
+strip -S -x "$APP/Contents/MacOS/$NAME"
+if grep -aqF "$HOME" "$APP/Contents/MacOS/$NAME" || grep -aqF "/Users/$(id -un)" "$APP/Contents/MacOS/$NAME"; then
+  echo "error: the app still contains a home-folder path; refusing to package it" >&2; exit 1
+fi
 cp Resources/*.wav Resources/AppIcon.icns LICENSE "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -31,7 +37,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
   <key>LSMinimumSystemVersion</key><string>27.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.business</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -48,11 +54,17 @@ xattr -cr "$APP"
 if [ "$SIGN_IDENTITY" = "-" ]; then
   codesign --force --sign - "$APP"
 else
-  # Hardened runtime and a secure timestamp are required for notarization.
+  # Hardened runtime and a secure timestamp are required for notarization. Sign any nested code
+  # (dylibs, frameworks, helpers) inside-out first; --deep isn't relied on.
+  find "$APP/Contents" -type f ! -path "$APP/Contents/MacOS/$NAME" -print0 | while IFS= read -r -d '' f; do
+    if file -b "$f" | grep -q Mach-O; then
+      codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$f"
+    fi
+  done
   codesign --force --options runtime --timestamp --entitlements Resources/MintSIP.entitlements \
     --sign "$SIGN_IDENTITY" "$APP"
 fi
-codesign --verify --strict "$APP"
+codesign --verify --strict --verbose=2 "$APP"
 
 # Installer: the app next to an Applications shortcut.
 STAGE="$(mktemp -d)"
@@ -65,8 +77,11 @@ if [ "$SIGN_IDENTITY" != "-" ]; then
   codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
 fi
 if [ -n "$NOTARY_PROFILE" ]; then
-  xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+  OUT=$(xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait 2>&1) || true
+  echo "$OUT"
+  echo "$OUT" | grep -q "status: Accepted" || { echo "error: notarization was not accepted (see: xcrun notarytool log <id> --keychain-profile $NOTARY_PROFILE)" >&2; exit 1; }
   xcrun stapler staple "$DMG"
+  xcrun stapler validate "$DMG"
   spctl --assess --type open --context context:primary-signature -v "$DMG"
 fi
 echo "Built $APP and dist/$NAME-$VERSION.dmg"

@@ -32,30 +32,17 @@ messaging apps you already use.
 
 1. Download `MintSIP-x.y.z.dmg` from the [latest release](https://github.com/chaya-nz/MintSIP/releases/latest).
 2. Open it and drag MintSIP to Applications.
-3. Open MintSIP. The first time, macOS will stop it (see below).
+3. Open MintSIP. The first time, macOS asks *"MintSIP" is an app downloaded from the internet. Are you
+   sure you want to open it?* Click **Open**.
 4. Allow microphone access when asked.
 
-### "MintSIP Not Opened": the macOS security warning
+MintSIP is signed by **Chaya Ltd** and notarized by Apple (from version 1.0.2), so there's no
+"Not Opened" warning or Open Anyway step.
 
-The first time you open MintSIP, macOS shows a message like this:
+**On 1.0.1 or older?** Drag the new version over the old one in Applications. Your accounts, contacts and
+history carry over, but macOS will ask again for the microphone and, once, for Keychain access.
 
-> **"MintSIP" Not Opened**
-> Apple could not verify "MintSIP" is free of malware that may harm your Mac or compromise your privacy.
-
-The MintSIP 1.0.0 download isn't notarized by Apple. Only choose **Open Anyway** if you downloaded it
-from the [official MintSIP GitHub release](https://github.com/chaya-nz/MintSIP/releases/tag/v1.0.0)
-and you trust the source. If you're unsure where it came from, don't open it.
-
-If you decide to continue:
-
-1. Click **Done**.
-2. Open **System Settings › Privacy & Security** and scroll down to the **Security** section.
-3. Next to *"MintSIP" was blocked to protect your Mac*, click **Open Anyway**, and enter your Mac password
-   if asked.
-4. Open MintSIP again and click **Open Anyway** in the box that appears.
-
-You only need to do this once. The **Open Anyway** button only shows for about an hour after macOS blocks
-the app, so if it isn't there, open MintSIP again and then check.
+### Permission prompts
 
 You'll also be asked to let MintSIP use the **microphone**, which it needs for calls, and the first time
 you save an account, macOS may ask to let MintSIP use your **Keychain**, where your SIP password is stored.
