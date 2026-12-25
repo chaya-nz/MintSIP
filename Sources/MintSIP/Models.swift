@@ -141,22 +141,20 @@ enum SIPURI {
     /// What to put in the dial field for a sip:, tel: or callto: link. Links are untrusted, so a SIP address
     /// keeps only user@host[:port]: no password, parameters or headers.
     static func fromLink(_ url: URL) -> String {
-        var s = url.absoluteString
+        // Decode before cutting, or an encoded "?" or ";" would come back as a real one afterwards.
+        let raw = url.absoluteString
+        let banned = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "<>\""))
+        var s = String(String.UnicodeScalarView((raw.removingPercentEncoding ?? raw).unicodeScalars.filter { !banned.contains($0) }))
         var scheme = ""
-        for p in ["callto://", "callto:", "tel:", "sips:", "sip:"] where s.lowercased().hasPrefix(p) {
+        while let p = ["callto://", "callto:", "tel:", "sips:", "sip:"].first(where: { s.lowercased().hasPrefix($0) }) {
             s.removeFirst(p.count)
             if p.hasPrefix("sip") { scheme = p }
-            break
         }
         s = String(s.prefix { $0 != "?" })
-        if !scheme.isEmpty {
-            let at = s.lastIndex(of: "@")
-            let user = at.map { s[..<$0].prefix { $0 != ":" && $0 != ";" } + "@" } ?? ""
-            let host = (at.map { s[s.index(after: $0)...] } ?? s[...]).prefix { $0 != ";" }
-            s = scheme + user + host
-        }
-        s = s.removingPercentEncoding ?? s
-        return String(String.UnicodeScalarView(s.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }))
+        let at = s.lastIndex(of: "@")
+        let user = at.map { s[..<$0].prefix { $0 != ":" && $0 != ";" } + "@" } ?? ""
+        let host = (at.map { s[s.index(after: $0)...] } ?? s[...]).prefix { $0 != ";" }
+        return scheme + user + host
     }
 
     static func isDirectIP(_ uri: String) -> Bool {

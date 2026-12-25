@@ -120,6 +120,11 @@ private func account(transport: Int = 0, srtp: Int = 0, server: String = "sip.ex
         ("sip:200@example.com", "sip:200@example.com"), ("sip:example.com:5070", "sip:example.com:5070"),
         ("SIP:200:secret@example.com:5070;transport=tcp?Route=evil.example", "sip:200@example.com:5070"),
         ("sip:200%0D%0AX:1@example.com", "sip:200X@example.com"),
+        ("sip:200@example.com%3Btransport=tcp%3FRoute=x", "sip:200@example.com"),
+        ("sip:200%3Asecret%40example.com", "sip:200@example.com"),
+        ("tel:sip:200@example.com%3FRoute=x", "sip:200@example.com"),
+        ("callto:sip:200:secret@example.com;lr", "sip:200@example.com"),
+        ("tel:200%3Bphone-context=x", "200"), ("tel:%2331%23200", "#31#200"),
     ] {
         #expect(SIPURI.fromLink(try #require(URL(string: link))) == target)
     }
