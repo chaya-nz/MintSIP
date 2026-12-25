@@ -9,8 +9,8 @@
 set -euo pipefail
 NAME="MintSIP"
 BUNDLE_ID="nz.co.chaya.mintsip"
-VERSION="1.0.2"
-BUILD="3"
+VERSION="1.0.3"
+BUILD="4"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 
