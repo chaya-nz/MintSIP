@@ -97,9 +97,9 @@ final class AppModel: ObservableObject {
             let r = str(reason)
             DispatchQueue.main.async { AppModel.shared.onReg(code: Int(code), reason: r) }
         }
-        cb.incoming_call = { call, direct, remote in
-            let r = str(remote)
-            DispatchQueue.main.async { AppModel.shared.onIncoming(call: call, direct: direct != 0, remote: r) }
+        cb.incoming_call = { call, from, remote in
+            let f = str(from), r = str(remote)
+            DispatchQueue.main.async { AppModel.shared.onIncoming(call: call, directFrom: f, remote: r) }
         }
         cb.call_state = { call, state, code, reason, remote in
             let r = str(reason), u = str(remote)
@@ -396,9 +396,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func onIncoming(call: Int32, direct: Bool, remote: String) {
+    private func onIncoming(call: Int32, directFrom: String, remote: String) {
         let s = settings
-        let c = ActiveCall.incoming(id: call, remote: remote, direct: direct, contactName: contactName)
+        let c = ActiveCall.incoming(id: call, remote: remote, directFrom: directFrom, contactName: contactName)
         calls.removeAll { $0.id == call }  // an ended call that had the same id
         if s.dnd || s.denyIncoming || (s.singleMode && !calls.isEmpty) {
             _ = msip_hangup(call, 486)
@@ -406,7 +406,7 @@ final class AppModel: ObservableObject {
             return
         }
         // Direct callers are strangers: never answer them automatically or tell them the forwarding number.
-        if !direct, s.forwarding, !s.forwardingNumber.isEmpty, s.forwardingDelay == 0 {
+        if !c.direct, s.forwarding, !s.forwardingNumber.isEmpty, s.forwardingDelay == 0 {
             _ = msip_redirect(call, SIPURI.make(s.forwardingNumber, account: s.account))
             return
         }
@@ -417,12 +417,12 @@ final class AppModel: ObservableObject {
         NSApp.requestUserAttention(.criticalRequest)
         runHook(s.cmdIncomingCall, number: c.number)
 
-        if s.autoAnswer, !direct {
+        if s.autoAnswer, !c.direct {
             after(s.autoAnswerDelay) { m in
                 if let c = m.calls.first(where: { $0.id == call && $0.state == .incoming }) { m.answer(c) }
             }
         }
-        if !direct, s.forwarding, !s.forwardingNumber.isEmpty, s.forwardingDelay > 0 {
+        if !c.direct, s.forwarding, !s.forwardingNumber.isEmpty, s.forwardingDelay > 0 {
             after(s.forwardingDelay) { m in
                 if m.calls.contains(where: { $0.id == call && $0.state == .incoming }) {
                     m.stopRinging()

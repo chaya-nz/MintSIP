@@ -131,15 +131,15 @@ struct ActiveCall: Identifiable, Equatable {
     /// Is the audio encrypted? nil until there is audio.
     var encrypted: Bool?
 
-    /// A direct call never gets a contact's name, and its number is the full address so that calling back
-    /// goes there and not to whoever has that number.
-    static func incoming(id: Int32, remote: String, direct: Bool, contactName: (String) -> String?) -> ActiveCall {
+    /// A direct caller can claim any name and number, so it never gets a contact's name, and its number is the
+    /// address it really came from (`directFrom`, "" for the provider's calls). Calling back goes there.
+    static func incoming(id: Int32, remote: String, directFrom: String, contactName: (String) -> String?) -> ActiveCall {
         let p = SIPURI.parse(remote)
         var c = ActiveCall(id: id, remote: remote, number: p.user, name: contactName(p.user) ?? p.name,
                            incoming: true, state: .incoming)
-        if direct {
+        if !directFrom.isEmpty {
             c.direct = true
-            c.number = SIPURI.clean(p.uri).replacing(#/^sips?:/#, with: "")
+            c.number = directFrom
             c.name = p.name.isEmpty ? "Direct call" : "Direct call: \(p.name)"
         }
         return c
@@ -165,10 +165,9 @@ enum SIPURI {
 
     /// What to put in the dial field for a sip:, tel: or callto: link. Links are untrusted, so a SIP address
     /// keeps only user@host[:port]: no password, parameters or headers.
-    static func fromLink(_ url: URL) -> String { clean(url.absoluteString) }
-
-    static func clean(_ raw: String) -> String {
+    static func fromLink(_ url: URL) -> String {
         // Decode before cutting, or an encoded "?" or ";" would come back as a real one afterwards.
+        let raw = url.absoluteString
         let banned = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "<>\""))
         var s = String(String.UnicodeScalarView((raw.removingPercentEncoding ?? raw).unicodeScalars.filter { !banned.contains($0) }))
         var scheme = ""

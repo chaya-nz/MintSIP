@@ -41,8 +41,9 @@ typedef struct {
 
 typedef struct {
     void (*reg_state)(int acc, int code, const char *reason);
-    // direct = didn't come from the provider: anyone who can reach this device may have sent it.
-    void (*incoming_call)(int call, int direct, const char *remote_uri);
+    // direct_from = "" for the provider's calls. Otherwise the address a direct call came from: anyone who can
+    // reach this device may have sent it.
+    void (*incoming_call)(int call, const char *direct_from, const char *remote_uri);
     void (*call_state)(int call, int state, int last_code, const char *reason, const char *remote_uri);
     void (*call_media)(int call, int active, int on_hold, int encrypted);
     void (*buddy_state)(int buddy, int online, const char *status);

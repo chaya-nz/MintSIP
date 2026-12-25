@@ -122,11 +122,12 @@ private func account(transport: Int = 0, srtp: Int = 0, server: String = "sip.ex
 }
 
 @Test func directCallsAreMarkedAndNeverMatchContacts() {
-    let remote = "\"Mum\" <sip:0211234567@192.168.1.9:5070;ob>"
-    let direct = ActiveCall.incoming(id: 0, remote: remote, direct: true) { _ in "Mum (contact)" }
+    let remote = "\"Mum\" <sip:0211234567@sip.example.com>"
+    let direct = ActiveCall.incoming(id: 0, remote: remote, directFrom: "192.168.1.9:5070") { _ in "Mum (contact)" }
     #expect(direct.name == "Direct call: Mum")
-    #expect(direct.number == "0211234567@192.168.1.9:5070")  // calling back goes there, not to the real number
-    let normal = ActiveCall.incoming(id: 0, remote: remote, direct: false) { _ in "Mum (contact)" }
+    #expect(direct.number == "192.168.1.9:5070")  // calling back goes there, not to the real number
+    #expect(SIPURI.isDirectIP(SIPURI.make(direct.number, account: account()), account: account()))
+    let normal = ActiveCall.incoming(id: 0, remote: remote, directFrom: "") { _ in "Mum (contact)" }
     #expect(normal.name == "Mum (contact)" && normal.number == "0211234567")
 }
 

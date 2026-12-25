@@ -18,6 +18,7 @@ static int g_allow_direct;
 static char g_hosts[3][128];       // the provider's server, proxy and domain, without ports
 static char g_provider_ip[4][PJ_INET6_ADDRSTRLEN];  // where the registrar answered from, latest few
 static unsigned g_provider_ip_next;
+static int g_provider_tp;           // the account's transport: a TLS provider never calls over UDP, but a forger might
 static pjsua_recorder_id g_rec[MAX_CALLS];
 static volatile unsigned g_tls_verify_failed;  // last TLS verify_status that closed a connection
 
@@ -73,9 +74,16 @@ static void connect_call_audio(pjsua_call_id call) {
     else pjsua_conf_disconnect(0, port);
 }
 
-// Is this address the provider's? Public IPv4 addresses match on their /24, since providers spread calls over
+static int on_provider_transport(const pjsip_rx_data *rdata) {
+    static const pjsip_transport_type_e type[] = { PJSIP_TRANSPORT_UDP, PJSIP_TRANSPORT_TCP, PJSIP_TRANSPORT_TLS };
+    return (rdata->tp_info.transport->key.type & ~PJSIP_TRANSPORT_IPV6) == type[g_provider_tp];
+}
+
+// Did this come from the provider? Public IPv4 addresses match on their /24, since providers spread calls over
 // neighbouring servers; private ones must match exactly, or everyone on the network would pass.
-static int is_provider_ip(const char *ip) {
+static int from_provider(const pjsip_rx_data *rdata, int exact) {
+    const char *ip = rdata->pkt_info.src_name;
+    if (!on_provider_transport(rdata)) return 0;
     unsigned a[4], b[4];
     int v4 = sscanf(ip, "%u.%u.%u.%u", &a[0], &a[1], &a[2], &a[3]) == 4;
     int priv = v4 && (a[0] == 10 || a[0] == 127 || (a[0] == 192 && a[1] == 168)
@@ -85,7 +93,7 @@ static int is_provider_ip(const char *ip) {
         const char *p = g_provider_ip[i];
         if (!*p) continue;
         if (!strcmp(p, ip)) return 1;
-        if (v4 && !priv && sscanf(p, "%u.%u.%u.%u", &b[0], &b[1], &b[2], &b[3]) == 4
+        if (!exact && v4 && !priv && sscanf(p, "%u.%u.%u.%u", &b[0], &b[1], &b[2], &b[3]) == 4
             && a[0] == b[0] && a[1] == b[1] && a[2] == b[2]) return 1;
     }
     return 0;
@@ -113,7 +121,7 @@ static int is_provider_request(const pjsip_tx_data *tdata) {
 /// Only answer the provider.
 static void on_auth_challenge(pjsua_on_auth_challenge_param *p) {
     if (p->tdata->msg->line.req.method.id == PJSIP_REGISTER_METHOD || is_provider_request(p->tdata)
-        || is_provider_ip(p->rdata->pkt_info.src_name)) return;  // PJSIP answers with the account's password
+        || from_provider(p->rdata, 1)) return;  // PJSIP answers with the account's password
     p->handled = PJ_TRUE;
     pjsip_auth_clt_async_abandon(p->auth_sess, p->token);
 }
@@ -125,7 +133,7 @@ static void on_reg_state2(pjsua_acc_id acc, pjsua_reg_info *info) {
     // A rejected certificate shows up here as a generic transport failure; say what it really was.
     if (code / 100 == 2) {
         g_tls_verify_failed = 0;
-        if (info->cbparam->rdata && !is_provider_ip(info->cbparam->rdata->pkt_info.src_name))
+        if (info->cbparam->rdata && !from_provider(info->cbparam->rdata, 1))
             snprintf(g_provider_ip[g_provider_ip_next++ % PJ_ARRAY_SIZE(g_provider_ip)], sizeof(g_provider_ip[0]),
                      "%s", info->cbparam->rdata->pkt_info.src_name);
     }
@@ -152,7 +160,10 @@ static void on_transport_state(pjsip_transport *tp, pjsip_transport_state state,
 
 static void on_incoming_call(pjsua_acc_id acc, pjsua_call_id call, pjsip_rx_data *rdata) {
     (void)acc;
-    int direct = !is_provider_ip(rdata->pkt_info.src_name);
+    char source[PJ_INET6_ADDRSTRLEN + 10] = "";
+    int direct = !from_provider(rdata, 0);
+    if (direct && (!pj_sockaddr_print(&rdata->pkt_info.src_addr, source, sizeof(source), 3) || !*source))
+        snprintf(source, sizeof(source), "unknown");  // never "", which means the provider
     if (direct && !g_allow_direct) { pjsua_call_hangup(call, 403, NULL, NULL); return; }
     pjsua_call_info ci;
     char remote[PJSIP_MAX_URL_SIZE + 1];  // never cut short: the real address comes last
@@ -161,7 +172,7 @@ static void on_incoming_call(pjsua_acc_id acc, pjsua_call_id call, pjsip_rx_data
     reset_call(call);
     if (valid_call(call)) g_announced[call] = 1;
     pjsua_call_answer(call, 180, NULL, NULL);
-    if (g_cb.incoming_call) g_cb.incoming_call(call, direct, remote);
+    if (g_cb.incoming_call) g_cb.incoming_call(call, source, remote);
 }
 
 static void on_call_state(pjsua_call_id call, pjsip_event *e) {
@@ -239,7 +250,7 @@ static void on_replace_request(pjsua_call_id call, pjsip_rx_data *rdata, int *co
 static void on_incoming_subscribe(pjsua_acc_id acc, pjsua_srv_pres *pres, pjsua_buddy_id buddy, const pj_str_t *from,
                                   pjsip_rx_data *rdata, pjsip_status_code *code, pj_str_t *reason, pjsua_msg_data *md) {
     (void)acc; (void)pres; (void)buddy; (void)from; (void)reason; (void)md;
-    if (!is_provider_ip(rdata->pkt_info.src_name)) *code = PJSIP_SC_FORBIDDEN;
+    if (!from_provider(rdata, 0)) *code = PJSIP_SC_FORBIDDEN;
 }
 
 /// LAN and loopback callers get the local account, which answers with this Mac's LAN contact. A provider
@@ -405,6 +416,7 @@ int msip_account_add(const msip_account *a) {
     cfg.cred_info[0].data_type = PJSIP_CRED_DATA_PLAIN_PASSWD;
     cfg.cred_info[0].data = pj_str((char *)a->password);
 
+    g_provider_tp = a->transport;
     set_host(g_hosts[0], a->server);
     set_host(g_hosts[1], a->proxy);
     set_host(g_hosts[2], a->domain);
