@@ -156,7 +156,7 @@ struct SetupWizard: View {
     private func fill(from text: String) {
         let p = SetupParser.parse(text)
         guard !p.isEmpty else { filledFromPaste = false; return }
-        if p.redirects(a) { pw = "" }
+        if pw == m.password, p.redirects(m.settings.account) { pw = "" }
         if !p.username.isEmpty { a.username = p.username }
         if !p.password.isEmpty { pw = p.password }
         if !p.server.isEmpty { a.server = p.server }

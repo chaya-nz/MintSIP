@@ -305,7 +305,8 @@ final class AppModel: ObservableObject {
     }
 
     func dtmf(_ digits: String) {
-        guard let c = calls.first(where: { $0.state == .confirmed && !$0.onHold }) else { return }
+        let live = calls.filter { $0.state == .confirmed && !$0.onHold }
+        guard let c = live.first(where: { !$0.heldByThem }) ?? live.first else { return }
         _ = msip_dtmf(c.id, digits)
     }
 
@@ -322,7 +323,9 @@ final class AppModel: ObservableObject {
         let live = calls.filter { $0.state == .confirmed }
         guard live.count >= 2 else { return }
         for c in live where c.onHold { hold(c, false) }
-        for i in 0..<live.count { for j in (i + 1)..<live.count { _ = msip_conference(live[i].id, live[j].id, on ? 1 : 0) } }
+        var failed = false
+        for i in 0..<live.count { for j in (i + 1)..<live.count { if msip_conference(live[i].id, live[j].id, on ? 1 : 0) != 0 { failed = true } } }
+        if failed { lastError = "Couldn't merge the calls"; return }
         for c in live { update(c.id) { $0.inConference = on } }
     }
 

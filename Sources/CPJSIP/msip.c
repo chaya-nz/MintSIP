@@ -552,8 +552,9 @@ int msip_conference(int a, int b, int join) {
     reg_thread();
     if (!valid_call(a) || !valid_call(b) || a == b) return -1;
     pjsua_conf_port_id pa = pjsua_call_get_conf_port(a), pb = pjsua_call_get_conf_port(b);
-    if (pa == PJSUA_INVALID_ID || pb == PJSUA_INVALID_ID) return -1;
-    g_joined[a][b] = g_joined[b][a] = join;
+    if (!join) g_joined[a][b] = g_joined[b][a] = 0;
+    if (pa == PJSUA_INVALID_ID || pb == PJSUA_INVALID_ID) return join ? -1 : 0;
+    if (join) g_joined[a][b] = g_joined[b][a] = 1;
     if (join) { connect_call_audio(a); connect_call_audio(b); }
     else { pjsua_conf_disconnect(pa, pb); pjsua_conf_disconnect(pb, pa); }
     return 0;
