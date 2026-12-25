@@ -21,7 +21,7 @@ under the GNU GPL v3.
 - **Call controls.** Hold, mute, transfer (blind or attended), merge calls into a conference, and record calls to WAV.
 - **Desk-phone keys.** Do Not Disturb, Away, Auto Answer and Call Forwarding, each with a status light.
 - **Line quality warning** when packet loss or jitter makes a call sound bad.
-- **Phone links.** `sip:`, `tel:` and `callto:` links open in MintSIP and dial.
+- **Phone links.** `sip:`, `tel:` and `callto:` links open in MintSIP with the number filled in; you press Call.
 - **Troubleshooting tools.** An optional SIP log and one-click packet capture to a `.pcap` file for Wireshark.
 - **Menu bar extra** for status and Do Not Disturb.
 

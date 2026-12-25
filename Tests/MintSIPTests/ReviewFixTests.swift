@@ -113,3 +113,14 @@ private func account(transport: Int = 0, srtp: Int = 0, server: String = "sip.ex
     a.server = "sip.example.net"
     #expect(a.keychainKey == "200@sip.example.net")
 }
+
+@Test func phoneLinksKeepOnlyTheAddress() throws {
+    for (link, target) in [
+        ("tel:+64%209%20555%200100", "+64 9 555 0100"), ("callto://200", "200"), ("callto:200", "200"),
+        ("sip:200@example.com", "sip:200@example.com"), ("sip:example.com:5070", "sip:example.com:5070"),
+        ("SIP:200:secret@example.com:5070;transport=tcp?Route=evil.example", "sip:200@example.com:5070"),
+        ("sip:200%0D%0AX:1@example.com", "sip:200X@example.com"),
+    ] {
+        #expect(SIPURI.fromLink(try #require(URL(string: link))) == target)
+    }
+}

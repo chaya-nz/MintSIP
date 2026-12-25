@@ -23,6 +23,7 @@ struct MainView: View {
             }
         }
         .frame(minWidth: 840, minHeight: 600)
+        .onChange(of: m.dialText) { _, new in if !new.isEmpty { tab = .keypad } }  // e.g. an opened phone link
         .sheet(isPresented: $m.showSetup) { SetupWizard().environmentObject(m) }
         .alert(AppInfo.name, isPresented: Binding(get: { m.lastError != nil }, set: { if !$0 { m.lastError = nil } })) {
             Button("OK") { m.lastError = nil }

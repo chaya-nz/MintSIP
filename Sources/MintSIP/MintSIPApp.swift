@@ -21,14 +21,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// sip:, tel: and callto: links dial the target.
+    /// sip:, tel: and callto: links only fill in the number: a web page or another app mustn't be able to place a call.
     func application(_ app: NSApplication, open urls: [URL]) {
+        guard let url = urls.last else { return }
         MainActor.assumeIsolated {
-            for u in urls {
-                var s = u.absoluteString
-                for p in ["callto://", "callto:", "tel:"] where s.hasPrefix(p) { s.removeFirst(p.count) }
-                AppModel.shared.dial(s.removingPercentEncoding ?? s)
-            }
+            AppModel.shared.dialText = SIPURI.fromLink(url)
+            app.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?.makeKeyAndOrderFront(nil)
+            app.activate(ignoringOtherApps: true)
         }
     }
 

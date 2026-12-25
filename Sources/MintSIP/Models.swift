@@ -138,6 +138,27 @@ enum SIPURI {
         return (name, user, uri)
     }
 
+    /// What to put in the dial field for a sip:, tel: or callto: link. Links are untrusted, so a SIP address
+    /// keeps only user@host[:port]: no password, parameters or headers.
+    static func fromLink(_ url: URL) -> String {
+        var s = url.absoluteString
+        var scheme = ""
+        for p in ["callto://", "callto:", "tel:", "sips:", "sip:"] where s.lowercased().hasPrefix(p) {
+            s.removeFirst(p.count)
+            if p.hasPrefix("sip") { scheme = p }
+            break
+        }
+        s = String(s.prefix { $0 != "?" })
+        if !scheme.isEmpty {
+            let at = s.lastIndex(of: "@")
+            let user = at.map { s[..<$0].prefix { $0 != ":" && $0 != ";" } + "@" } ?? ""
+            let host = (at.map { s[s.index(after: $0)...] } ?? s[...]).prefix { $0 != ";" }
+            s = scheme + user + host
+        }
+        s = s.removingPercentEncoding ?? s
+        return String(String.UnicodeScalarView(s.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }))
+    }
+
     static func isDirectIP(_ uri: String) -> Bool {
         var host = uri
         if let at = host.lastIndex(of: "@") { host = String(host[host.index(after: at)...]) }
