@@ -85,10 +85,11 @@ retry over TCP or TLS for networks that block the standard method. Every SIP opt
 Requires Xcode 26 or later (Swift 6.2) and [Homebrew](https://brew.sh).
 
 ```bash
-brew install pjproject      # also installs OpenSSL
-swift test                  # parser and dial-plan tests
+brew install openssl@4
+./build-pjproject.sh        # once: downloads and builds the pinned PJSIP into vendor/
+swift test
 swift run MintSIP           # debug run
-./build-app.sh              # dist/MintSIP.app and dist/MintSIP-1.0.0.dmg
+./build-app.sh              # dist/MintSIP.app and dist/MintSIP-<version>.dmg
 ```
 
 PJSIP and OpenSSL are linked statically, so the built app runs on Macs without Homebrew.

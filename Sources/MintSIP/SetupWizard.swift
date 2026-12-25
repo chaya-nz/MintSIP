@@ -156,13 +156,14 @@ struct SetupWizard: View {
     private func fill(from text: String) {
         let p = SetupParser.parse(text)
         guard !p.isEmpty else { filledFromPaste = false; return }
+        if p.redirects(a) { pw = "" }
         if !p.username.isEmpty { a.username = p.username }
         if !p.password.isEmpty { pw = p.password }
         if !p.server.isEmpty { a.server = p.server }
         if !p.displayName.isEmpty { a.displayName = p.displayName }
         if !p.authID.isEmpty { a.authID = p.authID; showMore = true }
         if !p.proxy.isEmpty { a.proxy = p.proxy; showMore = true }
-        if let t = p.transport { a.transport = t; if t != 0 { showMore = true } }
+        if let t = p.transport { a.setTransport(t); if t != 0 { showMore = true } }
         filledFromPaste = true
     }
 
@@ -182,7 +183,8 @@ struct SetupWizard: View {
         a.username = a.username.trimmingCharacters(in: .whitespaces)
         a.server = SetupParser.cleanHost(a.server)
         if a.label.isEmpty { a.label = a.server }
-        if a.transport != 2 { a.mediaEncryption = 0 }  // SRTP is only allowed over TLS
+        // Audio encryption (SRTP) is only allowed over TLS, and used there whenever the provider supports it.
+        a.mediaEncryption = a.transport == 2 ? max(1, a.mediaEncryption) : 0
         guard m.saveAccount(a, password: pw) else { return }
         step = .connecting
         connectTask?.cancel()

@@ -12,6 +12,12 @@ static int g_rtp_port;
 static int g_ice;
 static pjsua_acc_id g_local_acc = PJSUA_INVALID_ID;
 static int g_muted[MAX_CALLS];
+static int g_held[MAX_CALLS];      // we put the call on hold
+static int g_announced[MAX_CALLS]; // incoming call the app was told about
+static int g_allow_direct;
+static char g_hosts[3][128];       // the provider's server, proxy and domain, without ports
+static char g_provider_ip[4][PJ_INET6_ADDRSTRLEN];  // where the registrar answered from, latest few
+static unsigned g_provider_ip_next;
 static pjsua_recorder_id g_rec[MAX_CALLS];
 static volatile unsigned g_tls_verify_failed;  // last TLS verify_status that closed a connection
 
@@ -33,13 +39,83 @@ static void copy_str(char *dst, size_t cap, const pj_str_t *s) {
 
 static int valid_call(int call) { return call >= 0 && call < MAX_CALLS; }
 
-// Connect call audio to the sound device, honouring the per-call mute flag.
+static void reset_call(int call) {
+    if (!valid_call(call)) return;
+    g_muted[call] = g_held[call] = g_announced[call] = 0;
+    g_rec[call] = PJSUA_INVALID_ID;
+}
+
+// Connect call audio to the sound device, honouring the per-call mute and hold flags. Hold is applied here and
+// not left to the other side, which can refuse the hold request and go on listening.
 static void connect_call_audio(pjsua_call_id call) {
     pjsua_conf_port_id port = pjsua_call_get_conf_port(call);
     if (port == PJSUA_INVALID_ID) return;
+    int mic = !g_muted[call] && !g_held[call];
+    if (g_rec[call] != PJSUA_INVALID_ID) {
+        pjsua_conf_port_id rp = pjsua_recorder_get_conf_port(g_rec[call]);
+        if (mic) pjsua_conf_connect(0, rp); else pjsua_conf_disconnect(0, rp);
+    }
+    if (g_held[call]) {
+        // Everything that feeds this call, including other calls in a conference.
+        pjsua_conf_port_id ids[PJSUA_MAX_CONF_PORTS];
+        unsigned n = PJ_ARRAY_SIZE(ids);
+        if (pjsua_enum_conf_ports(ids, &n) != PJ_SUCCESS) { ids[0] = 0; n = 1; }
+        pjsua_conf_port_id rp = g_rec[call] == PJSUA_INVALID_ID ? PJSUA_INVALID_ID : pjsua_recorder_get_conf_port(g_rec[call]);
+        for (unsigned i = 0; i < n; i++) {
+            if (ids[i] == port) continue;
+            pjsua_conf_disconnect(ids[i], port);
+            if (ids[i] != rp) pjsua_conf_disconnect(port, ids[i]);
+        }
+        return;
+    }
     pjsua_conf_connect(port, 0);
-    if (!g_muted[call]) pjsua_conf_connect(0, port);
+    if (mic) pjsua_conf_connect(0, port);
     else pjsua_conf_disconnect(0, port);
+}
+
+// Is this address the provider's? Public IPv4 addresses match on their /24, since providers spread calls over
+// neighbouring servers; private ones must match exactly, or everyone on the network would pass.
+static int is_provider_ip(const char *ip) {
+    unsigned a[4], b[4];
+    int v4 = sscanf(ip, "%u.%u.%u.%u", &a[0], &a[1], &a[2], &a[3]) == 4;
+    int priv = v4 && (a[0] == 10 || a[0] == 127 || (a[0] == 192 && a[1] == 168)
+                      || (a[0] == 172 && a[1] >= 16 && a[1] <= 31) || (a[0] == 169 && a[1] == 254)
+                      || (a[0] == 100 && a[1] >= 64 && a[1] <= 127));
+    for (unsigned i = 0; i < PJ_ARRAY_SIZE(g_provider_ip); i++) {
+        const char *p = g_provider_ip[i];
+        if (!*p) continue;
+        if (!strcmp(p, ip)) return 1;
+        if (v4 && !priv && sscanf(p, "%u.%u.%u.%u", &b[0], &b[1], &b[2], &b[3]) == 4
+            && a[0] == b[0] && a[1] == b[1] && a[2] == b[2]) return 1;
+    }
+    return 0;
+}
+
+static void set_host(char dst[128], const char *hostport) {
+    if (!hostport) hostport = "";
+    size_t n = *hostport == '[' ? strcspn(++hostport, "]") : strcspn(hostport, ":;");
+    snprintf(dst, 128, "%.*s", (int)n, hostport);
+}
+
+// Does this request go to the provider? Looks at the first hop: the top Route, else the address itself.
+static int is_provider_request(const pjsip_tx_data *tdata) {
+    pjsip_route_hdr *route = (pjsip_route_hdr *)pjsip_msg_find_hdr(tdata->msg, PJSIP_H_ROUTE, NULL);
+    pjsip_uri *uri = route ? route->name_addr.uri : tdata->msg->line.req.uri;
+    if (!PJSIP_URI_SCHEME_IS_SIP(uri) && !PJSIP_URI_SCHEME_IS_SIPS(uri)) return 0;
+    pjsip_sip_uri *u = (pjsip_sip_uri *)pjsip_uri_get_uri(uri);
+    if (u->maddr_param.slen) return 0;  // would send it somewhere other than the host it names
+    for (unsigned i = 0; i < PJ_ARRAY_SIZE(g_hosts); i++)
+        if (*g_hosts[i] && !pj_stricmp2(&u->host, g_hosts[i])) return 1;
+    return 0;
+}
+
+/// Any server we send a request to can ask us to sign in, and the answer lets it guess the password offline.
+/// Only answer the provider.
+static void on_auth_challenge(pjsua_on_auth_challenge_param *p) {
+    if (p->tdata->msg->line.req.method.id == PJSIP_REGISTER_METHOD || is_provider_request(p->tdata)
+        || is_provider_ip(p->rdata->pkt_info.src_name)) return;  // PJSIP answers with the account's password
+    p->handled = PJ_TRUE;
+    pjsip_auth_clt_async_abandon(p->auth_sess, p->token);
 }
 
 static void on_reg_state2(pjsua_acc_id acc, pjsua_reg_info *info) {
@@ -47,7 +123,12 @@ static void on_reg_state2(pjsua_acc_id acc, pjsua_reg_info *info) {
     if (info && info->cbparam) copy_str(reason, sizeof(reason), &info->cbparam->reason);
     int code = info && info->cbparam ? info->cbparam->code : 0;
     // A rejected certificate shows up here as a generic transport failure; say what it really was.
-    if (code / 100 == 2) g_tls_verify_failed = 0;
+    if (code / 100 == 2) {
+        g_tls_verify_failed = 0;
+        if (info->cbparam->rdata && !is_provider_ip(info->cbparam->rdata->pkt_info.src_name))
+            snprintf(g_provider_ip[g_provider_ip_next++ % PJ_ARRAY_SIZE(g_provider_ip)], sizeof(g_provider_ip[0]),
+                     "%s", info->cbparam->rdata->pkt_info.src_name);
+    }
     else if (g_tls_verify_failed) {
         const char *why[8]; unsigned n = PJ_ARRAY_SIZE(why);
         pj_ssl_cert_get_verify_status_strings(g_tls_verify_failed, why, &n);
@@ -70,31 +151,50 @@ static void on_transport_state(pjsip_transport *tp, pjsip_transport_state state,
 }
 
 static void on_incoming_call(pjsua_acc_id acc, pjsua_call_id call, pjsip_rx_data *rdata) {
-    (void)rdata;
+    (void)acc;
+    int direct = !is_provider_ip(rdata->pkt_info.src_name);
+    if (direct && !g_allow_direct) { pjsua_call_hangup(call, 403, NULL, NULL); return; }
     pjsua_call_info ci;
-    char remote[256];
+    char remote[PJSIP_MAX_URL_SIZE + 1];  // never cut short: the real address comes last
     pjsua_call_get_info(call, &ci);
     copy_str(remote, sizeof(remote), &ci.remote_info);
-    if (valid_call(call)) { g_muted[call] = 0; g_rec[call] = PJSUA_INVALID_ID; }
+    reset_call(call);
+    if (valid_call(call)) g_announced[call] = 1;
     pjsua_call_answer(call, 180, NULL, NULL);
-    if (g_cb.incoming_call) g_cb.incoming_call(acc, call, remote);
+    if (g_cb.incoming_call) g_cb.incoming_call(call, direct, remote);
 }
 
 static void on_call_state(pjsua_call_id call, pjsip_event *e) {
     (void)e;
     pjsua_call_info ci;
-    char reason[128], remote[256];
-    pjsua_call_get_info(call, &ci);
+    char reason[128], remote[PJSIP_MAX_URL_SIZE + 1];
+    if (pjsua_call_get_info(call, &ci) != PJ_SUCCESS) return;
     copy_str(reason, sizeof(reason), &ci.last_status_text);
     copy_str(remote, sizeof(remote), &ci.remote_info);
-    if (ci.state == PJSIP_INV_STATE_DISCONNECTED) msip_record_stop(call);
-    if (g_cb.call_state) g_cb.call_state(call, ci.state, ci.last_status, reason, remote);
+    int known = valid_call(call) && (ci.role == PJSIP_ROLE_UAC || g_announced[call]);
+    if (ci.state == PJSIP_INV_STATE_DISCONNECTED) { msip_record_stop(call); reset_call(call); }
+    if (known && g_cb.call_state) g_cb.call_state(call, ci.state, ci.last_status, reason, remote);
+}
+
+// Is the call's audio encrypted (SRTP)? For a provider call that means as far as the provider.
+static int call_encrypted(pjsua_call_id call, const pjsua_call_info *ci) {
+    for (unsigned i = 0; i < ci->media_cnt; i++) {
+        if (ci->media[i].type != PJMEDIA_TYPE_AUDIO || ci->media[i].status == PJSUA_CALL_MEDIA_NONE) continue;
+        pjmedia_transport_info tp;
+        pjmedia_transport_info_init(&tp);
+        if (pjsua_call_get_med_transport_info(call, i, &tp) != PJ_SUCCESS) return 0;
+        pjmedia_srtp_info *srtp = (pjmedia_srtp_info *)pjmedia_transport_info_get_spc_info(&tp, PJMEDIA_TRANSPORT_TYPE_SRTP);
+        return srtp && srtp->active;
+    }
+    return 0;
 }
 
 static void on_call_media_state(pjsua_call_id call) {
     pjsua_call_info ci;
-    pjsua_call_get_info(call, &ci);
-    int active = 0, hold = 0;
+    if (pjsua_call_get_info(call, &ci) != PJ_SUCCESS) return;
+    // A call the app doesn't know about must never reach the microphone.
+    if (!valid_call(call) || (ci.role == PJSIP_ROLE_UAS && !g_announced[call])) return;
+    int active = 0, hold = g_held[call];
     for (unsigned i = 0; i < ci.media_cnt; i++) {
         if (ci.media[i].type != PJMEDIA_TYPE_AUDIO) continue;
         pjsua_call_media_status st = ci.media[i].status;
@@ -104,7 +204,7 @@ static void on_call_media_state(pjsua_call_id call) {
         }
         if (st == PJSUA_CALL_MEDIA_LOCAL_HOLD || st == PJSUA_CALL_MEDIA_REMOTE_HOLD) hold = 1;
     }
-    if (g_cb.call_media) g_cb.call_media(call, active, hold);
+    if (g_cb.call_media) g_cb.call_media(call, active, hold, call_encrypted(call, &ci));
 }
 
 static void on_buddy_state(pjsua_buddy_id buddy) {
@@ -126,6 +226,20 @@ static void on_transfer_status(pjsua_call_id call, int code, const pj_str_t *tex
 static void on_transfer_request(pjsua_call_id call, const pj_str_t *dst, pjsip_status_code *code) {
     (void)call; (void)dst;
     *code = PJSIP_SC_DECLINE;
+}
+
+/// A new call can ask to take the place of the current one (INVITE with Replaces), and PJSIP would answer it unasked
+/// without the app seeing it. Refuse, for the same reason as above.
+static void on_replace_request(pjsua_call_id call, pjsip_rx_data *rdata, int *code, pj_str_t *text) {
+    (void)call; (void)rdata; (void)text;
+    *code = PJSIP_SC_DECLINE;
+}
+
+/// Only the provider may ask whether we're online.
+static void on_incoming_subscribe(pjsua_acc_id acc, pjsua_srv_pres *pres, pjsua_buddy_id buddy, const pj_str_t *from,
+                                  pjsip_rx_data *rdata, pjsip_status_code *code, pj_str_t *reason, pjsua_msg_data *md) {
+    (void)acc; (void)pres; (void)buddy; (void)from; (void)reason; (void)md;
+    if (!is_provider_ip(rdata->pkt_info.src_name)) *code = PJSIP_SC_FORBIDDEN;
 }
 
 /// LAN and loopback callers get the local account, which answers with this Mac's LAN contact. A provider
@@ -162,7 +276,10 @@ int msip_start(const msip_config *c, const msip_callbacks *cb) {
     g_cb = *cb;
     g_rtp_port = c->rtp_port_min;
     g_ice = c->ice;
-    for (int i = 0; i < MAX_CALLS; i++) g_rec[i] = PJSUA_INVALID_ID;
+    g_allow_direct = c->allow_direct;
+    for (int i = 0; i < MAX_CALLS; i++) reset_call(i);
+    memset(g_hosts, 0, sizeof(g_hosts));
+    memset(g_provider_ip, 0, sizeof(g_provider_ip));
 
     if ((st = pjsua_create()) != PJ_SUCCESS) return -1;
 
@@ -186,6 +303,9 @@ int msip_start(const msip_config *c, const msip_callbacks *cb) {
     ua.cb.on_buddy_state = &on_buddy_state;
     ua.cb.on_call_transfer_status = &on_transfer_status;
     ua.cb.on_call_transfer_request = &on_transfer_request;
+    ua.cb.on_call_replace_request = &on_replace_request;
+    ua.cb.on_incoming_subscribe = &on_incoming_subscribe;
+    ua.cb.on_auth_challenge = &on_auth_challenge;
     ua.cb.on_acc_find_for_incoming = &on_acc_find_for_incoming;
     ua.cb.on_transport_state = &on_transport_state;
 
@@ -285,6 +405,10 @@ int msip_account_add(const msip_account *a) {
     cfg.cred_info[0].data_type = PJSIP_CRED_DATA_PLAIN_PASSWD;
     cfg.cred_info[0].data = pj_str((char *)a->password);
 
+    set_host(g_hosts[0], a->server);
+    set_host(g_hosts[1], a->proxy);
+    set_host(g_hosts[2], a->domain);
+
     pjsua_acc_id acc;
     // Stay out of the way of the local account as the default (see msip_local_account_add).
     pj_bool_t make_default = g_local_acc == PJSUA_INVALID_ID || !pjsua_acc_is_valid(g_local_acc);
@@ -323,7 +447,6 @@ int msip_call(int acc, const char *uri) {
     opt.txt_cnt = 0;   // no real-time text stream: phone lines don't use it and it bloats the INVITE
     pjsua_call_id call;
     if (pjsua_call_make_call(acc, &u, &opt, NULL, NULL, &call) != PJ_SUCCESS) return -1;
-    if (valid_call(call)) { g_muted[call] = 0; g_rec[call] = PJSUA_INVALID_ID; }
     return call;
 }
 
@@ -361,9 +484,17 @@ void msip_hangup_all(void) {
 
 int msip_hold(int call, int hold) {
     reg_thread();
-    pj_status_t st = hold ? pjsua_call_set_hold(call, NULL)
-                          : pjsua_call_reinvite(call, PJSUA_CALL_UNHOLD, NULL);
-    return st == PJ_SUCCESS ? 0 : -1;
+    if (!valid_call(call) || !pjsua_call_is_active(call)) return -1;
+    if (hold) {
+        g_held[call] = 1;
+        connect_call_audio(call);
+        pjsua_call_set_hold(call, NULL);  // tells the other side; our audio is already cut either way
+        return 0;
+    }
+    if (pjsua_call_reinvite(call, PJSUA_CALL_UNHOLD, NULL) != PJ_SUCCESS) return -1;
+    g_held[call] = 0;
+    connect_call_audio(call);
+    return 0;
 }
 
 int msip_mute(int call, int mute) {
@@ -393,6 +524,7 @@ int msip_transfer_attended(int call, int dest_call) {
 
 int msip_conference(int a, int b, int join) {
     reg_thread();
+    if (!valid_call(a) || !valid_call(b) || (join && (g_held[a] || g_held[b]))) return -1;
     pjsua_conf_port_id pa = pjsua_call_get_conf_port(a), pb = pjsua_call_get_conf_port(b);
     if (pa == PJSUA_INVALID_ID || pb == PJSUA_INVALID_ID) return -1;
     if (join) { pjsua_conf_connect(pa, pb); pjsua_conf_connect(pb, pa); }
@@ -410,8 +542,8 @@ int msip_record_start(int call, const char *wav_path) {
     if (pjsua_recorder_create(&p, 0, NULL, 0, 0, &rec) != PJ_SUCCESS) return -1;
     pjsua_conf_port_id rp = pjsua_recorder_get_conf_port(rec);
     pjsua_conf_connect(cp, rp);   // remote party
-    pjsua_conf_connect(0, rp);    // local microphone
     g_rec[call] = rec;
+    connect_call_audio(call);     // local microphone, unless muted or on hold
     return 0;
 }
 

@@ -28,11 +28,17 @@ struct AccountSettings: Codable, Equatable {
     /// SRTP mode to give the engine, or nil when encryption is on without TLS: SDES-SRTP keys travel in the
     /// signalling, so over UDP/TCP anyone on the network could read them.
     var srtpForEngine: Int? { mediaEncryption == 0 || transport == 2 ? mediaEncryption : nil }
+
+    /// Changes the transport and moves audio encryption with it: on for TLS (if the provider supports it), off otherwise.
+    mutating func setTransport(_ t: Int) {
+        if t != 2 { mediaEncryption = 0 } else if transport != 2 { mediaEncryption = 1 }
+        transport = t
+    }
 }
 
 struct AppSettings: Codable, Equatable {
     var account = AccountSettings()
-    var enableLocalAccount = true
+    var enableLocalAccount = false
     var stunServer = ""
     var enableSTUN = false
     var enableICE = false
@@ -120,6 +126,24 @@ struct ActiveCall: Identifiable, Equatable {
     var muted = false
     var recording = false
     var inConference = false
+    /// Didn't come from the provider: anyone who can reach this device may be calling, under any name.
+    var direct = false
+    /// Is the audio encrypted? nil until there is audio.
+    var encrypted: Bool?
+
+    /// A direct call never gets a contact's name, and its number is the full address so that calling back
+    /// goes there and not to whoever has that number.
+    static func incoming(id: Int32, remote: String, direct: Bool, contactName: (String) -> String?) -> ActiveCall {
+        let p = SIPURI.parse(remote)
+        var c = ActiveCall(id: id, remote: remote, number: p.user, name: contactName(p.user) ?? p.name,
+                           incoming: true, state: .incoming)
+        if direct {
+            c.direct = true
+            c.number = SIPURI.clean(p.uri).replacing(#/^sips?:/#, with: "")
+            c.name = p.name.isEmpty ? "Direct call" : "Direct call: \(p.name)"
+        }
+        return c
+    }
 }
 
 enum SIPURI {
@@ -127,7 +151,8 @@ enum SIPURI {
     static func parse(_ s: String) -> (name: String, user: String, uri: String) {
         var name = ""
         var uri = s
-        if let lt = s.firstIndex(of: "<"), let gt = s.lastIndex(of: ">"), lt < gt {
+        // The last "<": the caller writes the name, and can put a fake address in it.
+        if let lt = s.lastIndex(of: "<"), let gt = s.lastIndex(of: ">"), lt < gt {
             name = s[..<lt].trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
             uri = String(s[s.index(after: lt)..<gt])
         }
@@ -140,9 +165,10 @@ enum SIPURI {
 
     /// What to put in the dial field for a sip:, tel: or callto: link. Links are untrusted, so a SIP address
     /// keeps only user@host[:port]: no password, parameters or headers.
-    static func fromLink(_ url: URL) -> String {
+    static func fromLink(_ url: URL) -> String { clean(url.absoluteString) }
+
+    static func clean(_ raw: String) -> String {
         // Decode before cutting, or an encoded "?" or ";" would come back as a real one afterwards.
-        let raw = url.absoluteString
         let banned = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "<>\""))
         var s = String(String.UnicodeScalarView((raw.removingPercentEncoding ?? raw).unicodeScalars.filter { !banned.contains($0) }))
         var scheme = ""
@@ -157,13 +183,22 @@ enum SIPURI {
         return scheme + user + host
     }
 
-    static func isDirectIP(_ uri: String) -> Bool {
+    /// The host in a SIP address or "host:port", without the port.
+    static func host(_ uri: String) -> String {
         var host = uri
         if let at = host.lastIndex(of: "@") { host = String(host[host.index(after: at)...]) }
         else { for p in ["sips:", "sip:"] where host.hasPrefix(p) { host.removeFirst(p.count) } }
-        host = String(host.prefix { $0 != ":" && $0 != ";" })
-        let parts = host.split(separator: ".")
+        return String(host.prefix { $0 != ":" && $0 != ";" })
+    }
+
+    static func isDirectIP(_ uri: String) -> Bool {
+        let parts = host(uri).split(separator: ".")
         return parts.count == 4 && parts.allSatisfy { UInt8($0) != nil }
+    }
+
+    /// An IP address that isn't the provider's own, so the call goes straight there without the account.
+    static func isDirectIP(_ uri: String, account a: AccountSettings) -> Bool {
+        isDirectIP(uri) && ![a.server, a.domain, a.proxy].map(host).contains(host(uri))
     }
 
     /// Turns what the user typed into a SIP URI for the configured account.

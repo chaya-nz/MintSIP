@@ -13,6 +13,12 @@ struct ParsedAccount: Equatable {
     var transport: Int?          // 0 UDP, 1 TCP, 2 TLS
 
     var isEmpty: Bool { self == ParsedAccount() }
+
+    /// Would send the saved password somewhere new without giving one of its own.
+    func redirects(_ a: AccountSettings) -> Bool {
+        password.isEmpty && !a.server.isEmpty
+            && ((!server.isEmpty && server != a.server) || (!proxy.isEmpty && proxy != a.proxy))
+    }
 }
 
 enum SetupParser {

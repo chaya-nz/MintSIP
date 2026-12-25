@@ -268,6 +268,12 @@ struct CallCard: View {
                     Text(subtitle).font(.caption).foregroundStyle(call.state == .disconnected ? .orange : .secondary).lineLimit(1)
                 }
                 Spacer()
+                if call.state == .confirmed, let e = call.encrypted {
+                    Image(systemName: e ? "lock.fill" : "lock.open")
+                        .foregroundStyle(e ? .green : .secondary)
+                        .help(e ? "Encrypted\(call.direct ? "" : " between you and your provider")" : "Not encrypted: others on the network could listen in")
+                        .accessibilityLabel(e ? "Encrypted" : "Not encrypted")
+                }
                 if call.recording {
                     Image(systemName: "record.circle").foregroundStyle(.red).help("Recording")
                 }

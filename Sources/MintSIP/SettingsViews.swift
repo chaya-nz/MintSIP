@@ -36,7 +36,7 @@ struct AccountView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Network") {
-                    Picker("Transport", selection: $a.transport) {
+                    Picker("Transport", selection: Binding(get: { a.transport }, set: { a.setTransport($0) })) {
                         Text("UDP").tag(0); Text("TCP").tag(1); Text("TLS").tag(2)
                     }
                     Picker("Media Encryption", selection: $a.mediaEncryption) {
@@ -44,7 +44,6 @@ struct AccountView: View {
                     }
                     .disabled(a.transport != 2)
                     .help(a.transport == 2 ? "Encrypts call audio" : "Needs Transport set to TLS, so the encryption keys aren't sent in the clear")
-                    .onChange(of: a.transport) { _, t in if t != 2 { a.mediaEncryption = 0 } }
                     Stepper("Register Refresh: \(a.registerRefresh) s", value: $a.registerRefresh, in: 30...3600, step: 30)
                     Stepper("Keep-Alive: \(a.keepAlive == 0 ? "Off" : "\(a.keepAlive) s")", value: $a.keepAlive, in: 0...300, step: 5)
                     Toggle("Allow IP Rewrite (rport)", isOn: $a.rport)
@@ -191,9 +190,9 @@ struct SettingsView: View {
                     Toggle("Use ICE", isOn: $s.enableICE)
                 }
                 Section {
-                    Toggle("Enable local account", isOn: $s.enableLocalAccount)
+                    Toggle("Allow direct calls", isOn: $s.enableLocalAccount)
                 } footer: {
-                    Text("Lets you call IP addresses directly, without a SIP server.").font(.caption).foregroundStyle(.secondary)
+                    Text("Call IP addresses without a provider, and let other phones ring this Mac directly. Those calls are marked “Direct call” and are never answered or forwarded automatically.").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .formStyle(.grouped)

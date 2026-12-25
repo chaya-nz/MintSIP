@@ -17,6 +17,7 @@ typedef struct {
     int vad;
     int ec_tail_ms;               // 0 = disable echo cancellation
     const char *tls_ca_file;      // PEM bundle of trusted roots for TLS server checks
+    int allow_direct;             // 0 = refuse calls that don't come from the provider
 } msip_config;
 
 // reg_state code when the TLS server's certificate failed verification (SIP's "Invalid Certificate").
@@ -25,6 +26,7 @@ typedef struct {
 typedef struct {
     const char *server;           // registrar / domain host[:port]
     const char *proxy;            // "" = none
+    const char *domain;           // host used in SIP addresses, "" = server
     const char *username;
     const char *login;            // auth id, "" = username
     const char *password;
@@ -39,9 +41,10 @@ typedef struct {
 
 typedef struct {
     void (*reg_state)(int acc, int code, const char *reason);
-    void (*incoming_call)(int acc, int call, const char *remote_uri);
+    // direct = didn't come from the provider: anyone who can reach this device may have sent it.
+    void (*incoming_call)(int call, int direct, const char *remote_uri);
     void (*call_state)(int call, int state, int last_code, const char *reason, const char *remote_uri);
-    void (*call_media)(int call, int active, int on_hold);
+    void (*call_media)(int call, int active, int on_hold, int encrypted);
     void (*buddy_state)(int buddy, int online, const char *status);
     void (*transfer_status)(int call, int code, int final);
 } msip_callbacks;

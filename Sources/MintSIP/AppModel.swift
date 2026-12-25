@@ -82,6 +82,8 @@ final class AppModel: ObservableObject {
         cfg.user_agent = keep(AppInfo.name.replacingOccurrences(of: " ", with: "") + "/1.0")
         cfg.stun_server = keep(s.enableSTUN ? s.stunServer : "")
         cfg.log_path = keep(s.enableLog ? Store.logURL.path : "")
+        if !s.enableLog { Store.deleteLog() }
+        cfg.allow_direct = s.enableLocalAccount ? 1 : 0
         cfg.source_port = Int32(s.sourcePort)
         cfg.rtp_port_min = Int32(s.rtpPortMin)
         cfg.ice = s.enableICE ? 1 : 0
@@ -95,9 +97,9 @@ final class AppModel: ObservableObject {
             let r = str(reason)
             DispatchQueue.main.async { AppModel.shared.onReg(code: Int(code), reason: r) }
         }
-        cb.incoming_call = { _, call, remote in
+        cb.incoming_call = { call, direct, remote in
             let r = str(remote)
-            DispatchQueue.main.async { AppModel.shared.onIncoming(call: call, remote: r) }
+            DispatchQueue.main.async { AppModel.shared.onIncoming(call: call, direct: direct != 0, remote: r) }
         }
         cb.call_state = { call, state, code, reason, remote in
             let r = str(reason), u = str(remote)
@@ -105,8 +107,8 @@ final class AppModel: ObservableObject {
                 AppModel.shared.onCallState(call: call, state: Int(state), code: Int(code), reason: r, remote: u)
             }
         }
-        cb.call_media = { call, _, hold in
-            DispatchQueue.main.async { AppModel.shared.update(call) { $0.onHold = hold != 0 } }
+        cb.call_media = { call, _, hold, encrypted in
+            DispatchQueue.main.async { AppModel.shared.update(call) { $0.onHold = hold != 0; $0.encrypted = encrypted != 0 } }
         }
         cb.buddy_state = { buddy, isOnline, _ in
             DispatchQueue.main.async {
@@ -218,6 +220,7 @@ final class AppModel: ObservableObject {
         var acc = msip_account()
         acc.server = keep(a.server)
         acc.proxy = keep(a.proxy)
+        acc.domain = keep(a.domain)
         acc.username = keep(a.username)
         acc.login = keep(a.authID)
         acc.password = keep(password)
@@ -270,9 +273,10 @@ final class AppModel: ObservableObject {
         if settings.singleMode, !calls.isEmpty { lastError = "Single Call Mode: a call is already active"; return nil }
         let uri = SIPURI.make(t, account: settings.account)
         // Direct IP calls ("sip:1.2.3.4" or "user@1.2.3.4") go out through the local account.
-        let direct = localAccountID >= 0 && SIPURI.isDirectIP(uri)
+        let direct = localAccountID >= 0 && SIPURI.isDirectIP(uri, account: settings.account)
         let id = msip_call(direct ? localAccountID : accountID, uri)
         guard id >= 0 else { lastError = "Invalid Number"; return nil }
+        calls.removeAll { $0.id == id }  // an ended call that had the same id
         calls.append(ActiveCall(id: id, remote: uri, number: SIPURI.parse(uri).user,
                                 name: contactName(for: SIPURI.parse(uri).user) ?? "", incoming: false, state: .calling))
         dialText = ""
@@ -392,32 +396,33 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func onIncoming(call: Int32, remote: String) {
-        let p = SIPURI.parse(remote)
+    private func onIncoming(call: Int32, direct: Bool, remote: String) {
         let s = settings
+        let c = ActiveCall.incoming(id: call, remote: remote, direct: direct, contactName: contactName)
+        calls.removeAll { $0.id == call }  // an ended call that had the same id
         if s.dnd || s.denyIncoming || (s.singleMode && !calls.isEmpty) {
             _ = msip_hangup(call, 486)
-            addHistory(number: p.user, name: p.name, direction: .missed, duration: 0, info: "Busy Here")
+            addHistory(number: c.number, name: c.name, direction: .missed, duration: 0, info: "Busy Here")
             return
         }
-        if s.forwarding, !s.forwardingNumber.isEmpty, s.forwardingDelay == 0 {
+        // Direct callers are strangers: never answer them automatically or tell them the forwarding number.
+        if !direct, s.forwarding, !s.forwardingNumber.isEmpty, s.forwardingDelay == 0 {
             _ = msip_redirect(call, SIPURI.make(s.forwardingNumber, account: s.account))
             return
         }
-        let name = contactName(for: p.user) ?? p.name
-        calls.append(ActiveCall(id: call, remote: remote, number: p.user, name: name, incoming: true, state: .incoming))
+        calls.append(c)
         let waiting = calls.contains { $0.id != call && $0.state == .confirmed }
         if waiting { play("ringing2") } else { startRinging() }
         if s.bringToFrontOnIncoming { NSApp.activate(ignoringOtherApps: true) }
         NSApp.requestUserAttention(.criticalRequest)
-        runHook(s.cmdIncomingCall, number: p.user)
+        runHook(s.cmdIncomingCall, number: c.number)
 
-        if s.autoAnswer {
+        if s.autoAnswer, !direct {
             after(s.autoAnswerDelay) { m in
                 if let c = m.calls.first(where: { $0.id == call && $0.state == .incoming }) { m.answer(c) }
             }
         }
-        if s.forwarding, !s.forwardingNumber.isEmpty, s.forwardingDelay > 0 {
+        if !direct, s.forwarding, !s.forwardingNumber.isEmpty, s.forwardingDelay > 0 {
             after(s.forwardingDelay) { m in
                 if m.calls.contains(where: { $0.id == call && $0.state == .incoming }) {
                     m.stopRinging()

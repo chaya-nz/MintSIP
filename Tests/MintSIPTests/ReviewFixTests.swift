@@ -114,6 +114,44 @@ private func account(transport: Int = 0, srtp: Int = 0, server: String = "sip.ex
     #expect(a.keychainKey == "200@sip.example.net")
 }
 
+@Test func callerNameCannotFakeTheNumber() {
+    #expect(SIPURI.parse("\"Mum<sip:0211234567@x>\" <sip:stranger@example.com>").user == "stranger")
+    #expect(SIPURI.parse("\"Mum<sip:sip:example.net;\" <sip:stranger@example.com>").uri == "sip:stranger@example.com")
+    #expect(SIPURI.parse("\"Mum\" <sip:0211234567@example.com>").name == "Mum")
+    #expect(SIPURI.parse("sip:200@example.com").user == "200")
+}
+
+@Test func directCallsAreMarkedAndNeverMatchContacts() {
+    let remote = "\"Mum\" <sip:0211234567@192.168.1.9:5070;ob>"
+    let direct = ActiveCall.incoming(id: 0, remote: remote, direct: true) { _ in "Mum (contact)" }
+    #expect(direct.name == "Direct call: Mum")
+    #expect(direct.number == "0211234567@192.168.1.9:5070")  // calling back goes there, not to the real number
+    let normal = ActiveCall.incoming(id: 0, remote: remote, direct: false) { _ in "Mum (contact)" }
+    #expect(normal.name == "Mum (contact)" && normal.number == "0211234567")
+}
+
+@Test func providerOnAnIPAddressStillUsesTheAccount() {
+    let a = account(server: "203.0.113.5:5080")
+    #expect(!SIPURI.isDirectIP("sip:021@203.0.113.5:5080", account: a))
+    #expect(SIPURI.isDirectIP("sip:192.168.1.20", account: a))
+}
+
+@Test func pastedServerDoesNotGetTheSavedPassword() {
+    let a = account(server: "sip.example.com")
+    #expect(ParsedAccount(server: "sip.example.net").redirects(a))
+    #expect(ParsedAccount(proxy: "proxy.example.net").redirects(a))
+    #expect(!ParsedAccount(password: "new", server: "sip.example.net").redirects(a))
+    #expect(!ParsedAccount(server: "sip.example.com").redirects(a))
+}
+
+@Test func tlsTurnsOnAudioEncryption() {
+    var a = account()
+    a.setTransport(2); #expect(a.mediaEncryption == 1)
+    a.mediaEncryption = 0
+    a.setTransport(2); #expect(a.mediaEncryption == 0)  // an explicit choice stays
+    a.setTransport(1); #expect(a.mediaEncryption == 0)
+}
+
 @Test func phoneLinksKeepOnlyTheAddress() throws {
     for (link, target) in [
         ("tel:+64%209%20555%200100", "+64 9 555 0100"), ("callto://200", "200"), ("callto:200", "200"),

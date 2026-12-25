@@ -14,6 +14,9 @@ enum Store {
 
     static var logURL: URL { dir.appendingPathComponent("MintSIP_log.txt") }
 
+    /// The log holds sign-in and encryption details, so it goes when logging is turned off.
+    static func deleteLog() { try? FileManager.default.removeItem(at: logURL) }
+
     /// Saved keys are overlaid on the defaults, so files written by older versions still load.
     static func load<T: Codable>(_ name: String, default def: T) -> T {
         guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)) else { return def }
@@ -79,7 +82,10 @@ enum Keychain {
     static func setPassword(_ pw: String, for account: String) throws {
         guard !pw.isEmpty else { return try delete(account) }
         let q = query(account)
-        let data = [kSecValueData as String: Data(pw.utf8)]
+        var data: [String: Any] = [kSecValueData as String: Data(pw.utf8)]
+        #if os(iOS)  // Stay on this phone: not in backups restored to another device.
+        data[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        #endif
         var st = SecItemUpdate(q as CFDictionary, data as CFDictionary)
         if st == errSecItemNotFound { st = SecItemAdd(q.merging(data) { $1 } as CFDictionary, nil) }
         guard st == errSecSuccess else { throw KeychainError(status: st) }
