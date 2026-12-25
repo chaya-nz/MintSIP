@@ -121,6 +121,13 @@ static void on_transfer_status(pjsua_call_id call, int code, const pj_str_t *tex
     if (g_cb.transfer_status) g_cb.transfer_status(call, code, final);
 }
 
+/// The other party can ask us to call someone else (SIP REFER), and PJSIP would do it unasked. The app has no way
+/// to show or confirm such a call, so refuse. Transfers done by the provider's server don't use this.
+static void on_transfer_request(pjsua_call_id call, const pj_str_t *dst, pjsip_status_code *code) {
+    (void)call; (void)dst;
+    *code = PJSIP_SC_DECLINE;
+}
+
 /// LAN and loopback callers get the local account, which answers with this Mac's LAN contact. A provider
 /// account's contact is rewritten to the router's public address, which LAN callers usually can't reach
 /// (their ACK never arrives and the call drops after 32 s). Provider calls keep pjsua's normal matching.
@@ -178,6 +185,7 @@ int msip_start(const msip_config *c, const msip_callbacks *cb) {
     ua.cb.on_call_media_state = &on_call_media_state;
     ua.cb.on_buddy_state = &on_buddy_state;
     ua.cb.on_call_transfer_status = &on_transfer_status;
+    ua.cb.on_call_transfer_request = &on_transfer_request;
     ua.cb.on_acc_find_for_incoming = &on_acc_find_for_incoming;
     ua.cb.on_transport_state = &on_transport_state;
 
