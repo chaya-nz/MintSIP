@@ -83,7 +83,7 @@ final class AppModel: ObservableObject {
         cfg.stun_server = keep(s.enableSTUN ? s.stunServer : "")
         cfg.log_path = keep(s.enableLog ? Store.logURL.path : "")
         if !s.enableLog { Store.deleteLog() }
-        cfg.allow_direct = s.enableLocalAccount ? 1 : 0
+        cfg.allow_direct = s.allowDirectCalls ? 1 : 0
         cfg.source_port = Int32(s.sourcePort)
         cfg.rtp_port_min = Int32(s.rtpPortMin)
         cfg.ice = s.enableICE ? 1 : 0
@@ -108,7 +108,7 @@ final class AppModel: ObservableObject {
             }
         }
         cb.call_media = { call, _, hold, encrypted in
-            DispatchQueue.main.async { AppModel.shared.update(call) { $0.onHold = hold != 0; $0.encrypted = encrypted != 0 } }
+            DispatchQueue.main.async { AppModel.shared.update(call) { $0.onHold = hold == 1; $0.heldByThem = hold == 2; $0.encrypted = encrypted != 0 } }
         }
         cb.buddy_state = { buddy, isOnline, _ in
             DispatchQueue.main.async {
@@ -203,7 +203,7 @@ final class AppModel: ObservableObject {
 
     private func registerAccount() {
         let a = settings.account
-        if settings.enableLocalAccount { localAccountID = msip_local_account_add() }
+        if settings.allowDirectCalls { localAccountID = msip_local_account_add() }
         guard a.isConfigured else {
             accountID = localAccountID
             regStatus = localAccountID >= 0 ? "LOCAL" : "NO ACCOUNT"

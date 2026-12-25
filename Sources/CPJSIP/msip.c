@@ -13,6 +13,7 @@ static int g_ice;
 static pjsua_acc_id g_local_acc = PJSUA_INVALID_ID;
 static int g_muted[MAX_CALLS];
 static int g_held[MAX_CALLS];      // we put the call on hold
+static int g_joined[MAX_CALLS][MAX_CALLS];  // merged calls
 static int g_announced[MAX_CALLS]; // incoming call the app was told about
 static int g_allow_direct;
 static char g_hosts[3][128];       // the provider's server, proxy and domain, without ports
@@ -44,9 +45,11 @@ static void reset_call(int call) {
     if (!valid_call(call)) return;
     g_muted[call] = g_held[call] = g_announced[call] = 0;
     g_rec[call] = PJSUA_INVALID_ID;
+    for (int i = 0; i < MAX_CALLS; i++) g_joined[call][i] = g_joined[i][call] = 0;
 }
 
-// Connect call audio to the sound device, honouring the per-call mute and hold flags. Hold is applied here and
+// Connect everything a call's audio goes to and comes from. PJSIP gives the call a new port when a hold starts or
+// ends, so this runs after every media change. Hold is applied here and
 // not left to the other side, which can refuse the hold request and go on listening.
 static void connect_call_audio(pjsua_call_id call) {
     pjsua_conf_port_id port = pjsua_call_get_conf_port(call);
@@ -54,6 +57,7 @@ static void connect_call_audio(pjsua_call_id call) {
     int mic = !g_muted[call] && !g_held[call];
     if (g_rec[call] != PJSUA_INVALID_ID) {
         pjsua_conf_port_id rp = pjsua_recorder_get_conf_port(g_rec[call]);
+        pjsua_conf_connect(port, rp);
         if (mic) pjsua_conf_connect(0, rp); else pjsua_conf_disconnect(0, rp);
     }
     if (g_held[call]) {
@@ -72,6 +76,13 @@ static void connect_call_audio(pjsua_call_id call) {
     pjsua_conf_connect(port, 0);
     if (mic) pjsua_conf_connect(0, port);
     else pjsua_conf_disconnect(0, port);
+    for (int i = 0; i < MAX_CALLS; i++) {
+        if (!g_joined[call][i] || g_held[i]) continue;
+        pjsua_conf_port_id other = pjsua_call_get_conf_port(i);
+        if (other == PJSUA_INVALID_ID) continue;
+        pjsua_conf_connect(port, other);
+        pjsua_conf_connect(other, port);
+    }
 }
 
 static int on_provider_transport(const pjsip_rx_data *rdata) {
@@ -162,9 +173,11 @@ static void on_incoming_call(pjsua_acc_id acc, pjsua_call_id call, pjsip_rx_data
     (void)acc;
     char source[PJ_INET6_ADDRSTRLEN + 10] = "";
     int direct = !from_provider(rdata, 0);
+    // Until we've signed in we can't tell who the provider is: say "try later", not "refused".
+    int refusal = g_provider_ip_next ? 403 : 480;
     if (direct && (!pj_sockaddr_print(&rdata->pkt_info.src_addr, source, sizeof(source), 3) || !*source))
         snprintf(source, sizeof(source), "unknown");  // never "", which means the provider
-    if (direct && !g_allow_direct) { pjsua_call_hangup(call, 403, NULL, NULL); return; }
+    if (direct && !g_allow_direct) { pjsua_call_hangup(call, refusal, NULL, NULL); return; }
     pjsua_call_info ci;
     char remote[PJSIP_MAX_URL_SIZE + 1];  // never cut short: the real address comes last
     pjsua_call_get_info(call, &ci);
@@ -205,7 +218,7 @@ static void on_call_media_state(pjsua_call_id call) {
     if (pjsua_call_get_info(call, &ci) != PJ_SUCCESS) return;
     // A call the app doesn't know about must never reach the microphone.
     if (!valid_call(call) || (ci.role == PJSIP_ROLE_UAS && !g_announced[call])) return;
-    int active = 0, hold = g_held[call];
+    int active = 0, hold = g_held[call] ? 1 : 0;
     for (unsigned i = 0; i < ci.media_cnt; i++) {
         if (ci.media[i].type != PJMEDIA_TYPE_AUDIO) continue;
         pjsua_call_media_status st = ci.media[i].status;
@@ -213,7 +226,7 @@ static void on_call_media_state(pjsua_call_id call) {
             connect_call_audio(call);
             active = 1;
         }
-        if (st == PJSUA_CALL_MEDIA_LOCAL_HOLD || st == PJSUA_CALL_MEDIA_REMOTE_HOLD) hold = 1;
+        if (!hold && st == PJSUA_CALL_MEDIA_REMOTE_HOLD) hold = 2;
     }
     if (g_cb.call_media) g_cb.call_media(call, active, hold, call_encrypted(call, &ci));
 }
@@ -291,6 +304,7 @@ int msip_start(const msip_config *c, const msip_callbacks *cb) {
     for (int i = 0; i < MAX_CALLS; i++) reset_call(i);
     memset(g_hosts, 0, sizeof(g_hosts));
     memset(g_provider_ip, 0, sizeof(g_provider_ip));
+    g_provider_ip_next = 0;
 
     if ((st = pjsua_create()) != PJ_SUCCESS) return -1;
 
@@ -511,7 +525,7 @@ int msip_hold(int call, int hold) {
 
 int msip_mute(int call, int mute) {
     reg_thread();
-    if (!valid_call(call)) return -1;
+    if (!valid_call(call) || !pjsua_call_is_active(call)) return -1;
     g_muted[call] = mute;
     if (pjsua_call_has_media(call)) connect_call_audio(call);
     return 0;
@@ -536,10 +550,11 @@ int msip_transfer_attended(int call, int dest_call) {
 
 int msip_conference(int a, int b, int join) {
     reg_thread();
-    if (!valid_call(a) || !valid_call(b) || (join && (g_held[a] || g_held[b]))) return -1;
+    if (!valid_call(a) || !valid_call(b) || a == b) return -1;
     pjsua_conf_port_id pa = pjsua_call_get_conf_port(a), pb = pjsua_call_get_conf_port(b);
     if (pa == PJSUA_INVALID_ID || pb == PJSUA_INVALID_ID) return -1;
-    if (join) { pjsua_conf_connect(pa, pb); pjsua_conf_connect(pb, pa); }
+    g_joined[a][b] = g_joined[b][a] = join;
+    if (join) { connect_call_audio(a); connect_call_audio(b); }
     else { pjsua_conf_disconnect(pa, pb); pjsua_conf_disconnect(pb, pa); }
     return 0;
 }
@@ -552,10 +567,9 @@ int msip_record_start(int call, const char *wav_path) {
     pj_str_t p = pj_str((char *)wav_path);
     pjsua_recorder_id rec;
     if (pjsua_recorder_create(&p, 0, NULL, 0, 0, &rec) != PJ_SUCCESS) return -1;
-    pjsua_conf_port_id rp = pjsua_recorder_get_conf_port(rec);
-    pjsua_conf_connect(cp, rp);   // remote party
+    pjsua_conf_connect(cp, pjsua_recorder_get_conf_port(rec));
     g_rec[call] = rec;
-    connect_call_audio(call);     // local microphone, unless muted or on hold
+    connect_call_audio(call);     // and the microphone, unless muted or on hold
     return 0;
 }
 

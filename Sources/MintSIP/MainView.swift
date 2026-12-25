@@ -254,7 +254,7 @@ struct CallCard: View {
         if call.state == .disconnected { return call.reason }
         if call.incoming && call.state == .incoming { return "Incoming call · \(call.number)" }
         var parts = [call.state.label.capitalized]
-        if call.onHold { parts.append("On Hold") }
+        if call.onHold { parts.append("On Hold") } else if call.heldByThem { parts.append("They put you on hold") }
         if call.muted { parts.append("Muted") }
         return parts.joined(separator: " · ")
     }

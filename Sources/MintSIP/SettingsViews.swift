@@ -190,7 +190,7 @@ struct SettingsView: View {
                     Toggle("Use ICE", isOn: $s.enableICE)
                 }
                 Section {
-                    Toggle("Allow direct calls", isOn: $s.enableLocalAccount)
+                    Toggle("Allow direct calls", isOn: $s.allowDirectCalls)
                 } footer: {
                     Text("Call IP addresses without a provider, and let other phones ring this Mac directly. Those calls are marked “Direct call” and are never answered or forwarded automatically.").font(.caption).foregroundStyle(.secondary)
                 }
@@ -211,7 +211,7 @@ struct SettingsView: View {
             || n.enableSTUN != m.settings.enableSTUN || n.stunServer != m.settings.stunServer
             || n.enableICE != m.settings.enableICE || n.vad != m.settings.vad
             || n.echoCancellation != m.settings.echoCancellation || n.enableLog != m.settings.enableLog
-            || n.enableLocalAccount != m.settings.enableLocalAccount
+            || n.allowDirectCalls != m.settings.allowDirectCalls
         let audioChanged = n.audioInputDevice != m.settings.audioInputDevice || n.audioOutputDevice != m.settings.audioOutputDevice
             || n.micAmplification != m.settings.micAmplification || n.speakerLevel != m.settings.speakerLevel
         m.settings = n

@@ -38,7 +38,8 @@ struct AccountSettings: Codable, Equatable {
 
 struct AppSettings: Codable, Equatable {
     var account = AccountSettings()
-    var enableLocalAccount = false
+    /// Renamed from enableLocalAccount, which was on by default, so that existing installs start with it off too.
+    var allowDirectCalls = false
     var stunServer = ""
     var enableSTUN = false
     var enableICE = false
@@ -128,6 +129,8 @@ struct ActiveCall: Identifiable, Equatable {
     var inConference = false
     /// Didn't come from the provider: anyone who can reach this device may be calling, under any name.
     var direct = false
+    /// The other side put us on hold; our own hold is `onHold`.
+    var heldByThem = false
     /// Is the audio encrypted? nil until there is audio.
     var encrypted: Bool?
 
@@ -203,8 +206,13 @@ enum SIPURI {
     /// Turns what the user typed into a SIP URI for the configured account.
     static func make(_ input: String, account: AccountSettings) -> String {
         var t = input.trimmingCharacters(in: .whitespaces)
-        if t.hasPrefix("sip:") || t.hasPrefix("sips:") { return t }
-        if t.contains("@") { return "sip:" + t }
+        if t.contains("@"), !t.hasPrefix("sip:"), !t.hasPrefix("sips:") { t = "sip:" + t }
+        let tp = ["", ";transport=tcp", ";transport=tls"][account.transport]
+        if t.hasPrefix("sip:") || t.hasPrefix("sips:") {
+            // The provider's own addresses use the account's transport; over TLS a call is refused without it.
+            let ours = [account.server, account.domain].map(host).contains { !$0.isEmpty && $0.lowercased() == host(t).lowercased() }
+            return ours && !t.contains("transport=") && !t.contains("?") ? t + tp : t
+        }
         if isDirectIP("sip:" + t) || account.uriHost.isEmpty { return "sip:" + t }
         // Phone numbers are often pasted with spaces, dashes, dots or brackets: strip those first.
         let digits = t.filter { !" -().".contains($0) }
@@ -212,7 +220,6 @@ enum SIPURI {
             t = DialPlan.apply(account.dialPlan, to: digits)
             if !account.dialingPrefix.isEmpty { t = account.dialingPrefix + t }
         }
-        let tp = ["", ";transport=tcp", ";transport=tls"][account.transport]
         return "sip:\(t)@\(account.uriHost)\(tp)"
     }
 }

@@ -45,6 +45,7 @@ typedef struct {
     // reach this device may have sent it.
     void (*incoming_call)(int call, const char *direct_from, const char *remote_uri);
     void (*call_state)(int call, int state, int last_code, const char *reason, const char *remote_uri);
+    // on_hold: 1 = by us, 2 = by the other side only
     void (*call_media)(int call, int active, int on_hold, int encrypted);
     void (*buddy_state)(int buddy, int online, const char *status);
     void (*transfer_status)(int call, int code, int final);

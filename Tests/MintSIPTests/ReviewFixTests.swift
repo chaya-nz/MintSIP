@@ -145,6 +145,13 @@ private func account(transport: Int = 0, srtp: Int = 0, server: String = "sip.ex
     #expect(!ParsedAccount(server: "sip.example.com").redirects(a))
 }
 
+@Test func providerAddressesUseTheAccountsTransport() {
+    let a = account(transport: 2)
+    #expect(SIPURI.make("200@sip.example.com", account: a) == "sip:200@sip.example.com;transport=tls")
+    #expect(SIPURI.make("sip:200@sip.example.com;transport=tcp", account: a) == "sip:200@sip.example.com;transport=tcp")
+    #expect(SIPURI.make("200@sip.example.net", account: a) == "sip:200@sip.example.net")
+}
+
 @Test func tlsTurnsOnAudioEncryption() {
     var a = account()
     a.setTransport(2); #expect(a.mediaEncryption == 1)
