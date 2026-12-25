@@ -325,7 +325,11 @@ final class AppModel: ObservableObject {
         for c in live where c.onHold { hold(c, false) }
         var failed = false
         for i in 0..<live.count { for j in (i + 1)..<live.count { if msip_conference(live[i].id, live[j].id, on ? 1 : 0) != 0 { failed = true } } }
-        if failed { lastError = "Couldn't merge the calls"; return }
+        if failed {
+            lastError = "Couldn't merge the calls"
+            if on { conference(false) }  // none merged rather than some
+            return
+        }
         for c in live { update(c.id) { $0.inConference = on } }
     }
 
